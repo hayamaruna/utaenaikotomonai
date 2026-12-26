@@ -2,22 +2,146 @@ const $=id=>document.getElementById(id), R=44100, defs=[['g','声の太さ',-100
 let clips=[], clipSelected=-1; let limit=64, topPitch=108, rows=97;let notes=[], selected=-1, history=[], bank=new Map(), files=new Map(), decoded=new Map(), ctx, playing, generation=0, busy=false, cache=new Map(), bankId=0, demo=false;const zeros=()=>defs.map(()=>0), status=s=>$('status').textContent=s; let worker; try{worker=new Worker('worker.js')}catch(e){status('合成エンジン起動失敗: '+e.message)}; worker??={postMessage(){throw Error('合成エンジンを起動できません')}};let seq=0,pending=new Map();worker.onmessage=({data:d})=>{let p=pending.get(d.id);if(p){pending.delete(d.id);d.error?p.reject(Error(d.error)):p.resolve(d.out)}};worker.onerror=e=>{for(const p of pending.values())p.reject(Error(e.message));pending.clear()};
 function render(d){return new Promise((resolve,reject)=>{let id=++seq;pending.set(id,{resolve,reject});worker.postMessage({...d,id})})}
 function audio(){return ctx??=new (window.AudioContext||window.webkitAudioContext)()}
-function snapshot(){history.push(JSON.stringify(notes));if(history.length>40)history.shift()}
-function projectData(){return {version:9,notes,bpm:+$('bpm').value,mode:$('mode').value,step,head,bankLabel:$('bank').textContent}}
+let redoNotes=[];
+function snapshot(){redoNotes=[];history.push(JSON.stringify(notes));if(history.length>40)history.shift()}
+$('redo').onclick=()=>{if(redoNotes.length){history.push(JSON.stringify(notes));notes=JSON.parse(redoNotes.pop());select(-1);update()}};
+function projectData(){return {version:14,title:$('songName').value,notes,bpm:+$('bpm').value,mode:$('mode').value,step,head,bankLabel:$('bank').textContent}}
 function persist(){try{localStorage.setItem('uta-project',JSON.stringify(projectData()))}catch{}}
 function update(){draw();drawCurve();drawAudio();persist()}
 const canvas=$('grid'), c=canvas.getContext('2d'), L=44; let W=24,H=24,step=1,head=0,clock=null, multi=new Set(), clipboard=[],prefixMap=new Map();
 let tool="select"; let pitchVisible=false,pitchPen=false,pitchStroke=null;
-function draw(){c.clearRect(0,0,canvas.width,canvas.height);for(let r=0;r<rows;r++){let p=topPitch-r,black=[1,3,6,8,10].includes(p%12);c.fillStyle=black?'#f0f0f0':'#fff';c.fillRect(0,r*H,canvas.width,H);c.fillStyle=black?'#747474':'#e1e1e1';c.fillRect(0,r*H,L,H-1);c.fillStyle=black?'white':'#3f3f3f';c.font='11px system-ui';c.fillText(['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][p%12]+(Math.floor(p/12)-1),5,r*H+15);c.strokeStyle='#e4e4e4';c.beginPath();c.moveTo(L,r*H);c.lineTo(canvas.width,r*H);c.stroke()}for(let i=0;i<limit;i+=Math.min(4,step)){c.strokeStyle=i%16===0?'#a5a5a5':i%4===0?'#cacaca':'#e8e8e8';c.beginPath();c.moveTo(L+i*W,0);c.lineTo(L+i*W,canvas.height);c.stroke()}notes.forEach((n,i)=>{if(gesture?.i===i)return;let x=L+n.start*W,y=(topPitch-n.pitch)*H;c.fillStyle=(i===selected||multi.has(i))?'#575757':'#bebebe';c.fillRect(x+1,y+2,n.len*W-2,H-4);c.fillStyle=(i===selected||multi.has(i))?'white':'#323232';c.save();c.beginPath();c.rect(x,y,n.len*W,H);c.clip();c.font='13px system-ui';c.fillText(n.lyric,x+5,y+16);c.restore();c.fillStyle=(i===selected||multi.has(i))?'#fff':'#555';c.fillRect(x+n.len*W-5,y+5,2,H-10)});if(preview){c.save();c.globalAlpha=.45;c.fillStyle=overlaps(preview.start,preview.len,gesture.i)?'#999':'#222';c.fillRect(L+preview.start*W+1,(topPitch-preview.pitch)*H+2,preview.len*W-2,H-4);c.restore()}if(pitchVisible){c.strokeStyle="#707070";c.lineWidth=2;for(const n of notes){let a=cleanCurves(n.curves)[0];c.beginPath();a.forEach((v,i)=>{let x=L+(n.start+n.len*i/64)*W,y=(topPitch-n.pitch+.5-v*6)*H;i?c.lineTo(x,y):c.moveTo(x,y)});c.stroke()}c.lineWidth=1}}
+function draw(){syncJoin();c.clearRect(0,0,canvas.width,canvas.height);for(let r=0;r<rows;r++){let p=topPitch-r,black=[1,3,6,8,10].includes(p%12);c.fillStyle=black?'#f0f0f0':'#fff';c.fillRect(0,r*H,canvas.width,H);c.fillStyle=black?'#747474':'#e1e1e1';c.fillRect(0,r*H,L,H-1);c.fillStyle=black?'white':'#3f3f3f';c.font='11px system-ui';c.fillText(['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][p%12]+(Math.floor(p/12)-1),5,r*H+15);c.strokeStyle='#e4e4e4';c.beginPath();c.moveTo(L,r*H);c.lineTo(canvas.width,r*H);c.stroke()}for(let i=0;i<limit;i+=Math.min(4,step)){c.strokeStyle=i%16===0?'#a5a5a5':i%4===0?'#cacaca':'#e8e8e8';c.beginPath();c.moveTo(L+i*W,0);c.lineTo(L+i*W,canvas.height);c.stroke()}notes.forEach((n,i)=>{if(gesture?.i===i)return;let x=L+n.start*W,y=(topPitch-n.pitch)*H;c.fillStyle=(i===selected||multi.has(i))?'#575757':'#bebebe';c.fillRect(x+1,y+2,n.len*W-2,H-4);c.fillStyle=(i===selected||multi.has(i))?'white':'#323232';c.save();c.beginPath();c.rect(x,y,n.len*W,H);c.clip();c.font='13px system-ui';c.fillText(n.lyric,x+5,y+16);c.restore();c.fillStyle=(i===selected||multi.has(i))?'#fff':'#555';c.fillRect(x+n.len*W-5,y+5,2,H-10)});if(preview){c.save();c.globalAlpha=.45;c.fillStyle=overlaps(preview.start,preview.len,gesture.i)?'#999':'#222';c.fillRect(L+preview.start*W+1,(topPitch-preview.pitch)*H+2,preview.len*W-2,H-4);c.restore()}if(pitchVisible){c.strokeStyle="#707070";c.lineWidth=2;for(const n of notes){let a=cleanCurves(n.curves)[0];c.beginPath();a.forEach((v,i)=>{let x=L+(n.start+n.len*i/64)*W,y=(topPitch-n.pitch+.5-v*6)*H;i?c.lineTo(x,y):c.moveTo(x,y)});c.stroke()}c.lineWidth=1}}
 function select(i){multi.clear();if($('selectionCount'))$('selectionCount').textContent='';selected=i;let n=notes[i];if(n){$('lyric').value=n.lyric;$('pitch').value=n.pitch;$('len').value=n.len;defs.forEach((d,j)=>{$('f'+j).value=n.flags[j];$('v'+j).textContent=n.flags[j]})}draw();drawCurve()}
-let gesture=null,preview=null;
+let gesture=null,preview=null,lastTap=null;
+// Capture before the individual editing tools so a second finger cancels the draft.
+const fingers=new Map();
+let panOrigin=null,box=null,priorSelection=null;
+function spread(){
+ const [a,b]=fingers.values();
+ return Math.max(12,Math.hypot(a.x-b.x,a.y-b.y));
+}
+function beginPan(){
+ const r=$('roll'),m=midpoint(),bounds=r.getBoundingClientRect();
+ return {...m,left:r.scrollLeft,top:r.scrollTop,distance:spread(),w:W,h:H,
+  tick:(r.scrollLeft+m.x-bounds.left-L)/W,row:(r.scrollTop+m.y-bounds.top)/H};
+}
+function panFrame(){
+ const p=panOrigin;
+ if(!p||fingers.size<2)return;
+ const m=midpoint(),r=$('roll'),delta=Math.abs(spread()-p.distance);
+ if(delta>Math.max(12,p.distance*.08))p.pinching=true;
+ if(p.pinching){
+  const ratio=spread()/p.distance;
+  const w=Math.min(64,Math.floor(16000/limit),Math.max(4,Math.round(p.w*ratio)));
+  const h=Math.min(40,Math.max(14,Math.round(p.h*ratio)));
+  if(w!==W||h!==H){
+   W=w;H=h;$('zoomX').value=W;$('zoomY').value=H;
+   canvas.width=L+limit*W;canvas.height=rows*H;draw();drawCurve();drawAudio();
+  }
+ }
+ r.scrollLeft=p.left+p.x-m.x+(W-p.w)*p.tick;
+ r.scrollTop=p.top+p.y-m.y+(H-p.h)*p.row;
+}
+function midpoint(){
+ const [a,b]=fingers.values();
+ return {x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+}
+function restoreSelection(s){
+ select(s.selected);multi=new Set(s.multi);$('selectionCount').textContent=s.label;draw();
+}
+function cancelDraft(){
+ gesture=preview=box=null;
+ if(pitchStroke){
+  redoNotes=priorSelection.redo;notes=JSON.parse(history.pop());pitchStroke=null;suppressClick=false;
+  if(priorSelection.oldest!=null&&history.length===39)history.unshift(priorSelection.oldest);
+ }
+ restoreSelection(priorSelection);
+}
+function highlight(e){
+ const p=pitchPoint(e),a=box.point;
+ const x=L+Math.min(a.t,p.t)*W,y=(topPitch+.5-Math.max(a.p,p.p))*H;
+ const w=Math.abs(a.t-p.t)*W,h=Math.abs(a.p-p.p)*H;
+ if(!box.drag&&Math.hypot(w,h)<5)return;
+ box.drag=true;selected=-1;multi=new Set(box.append?box.base:[]);
+ notes.forEach((n,i)=>{
+  const nx=L+n.start*W,ny=(topPitch-n.pitch)*H;
+  if(nx<x+w&&nx+n.len*W>x&&ny+2<y+h&&ny+H-2>y)multi.add(i);
+ });
+ $('selectionCount').textContent=multi.size+' 音符選択';
+ draw();c.save();c.fillStyle='rgba(35,35,35,.13)';c.strokeStyle='#111';c.setLineDash([5,3]);
+ c.fillRect(x,y,w,h);c.strokeRect(x,y,w,h);c.restore();
+}
+function blockEdit(e){e.preventDefault();e.stopImmediatePropagation()}
+canvas.addEventListener('pointerdown',e=>{
+ if(e.button!==0)return;
+ canvas.setPointerCapture(e.pointerId);
+ if(e.pointerType==='touch'){
+  fingers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(fingers.size>1||panOrigin){
+   blockEdit(e);
+   if(!panOrigin)cancelDraft();
+   if(fingers.size>=2)panOrigin=beginPan();
+   return;
+  }
+ }
+ priorSelection={selected,multi:[...multi],label:$('selectionCount').textContent,redo:redoNotes,oldest:history.length===40?history[0]:null};
+ if(pitchPen)return;
+ const p=notePoint(e),hit=notes.findIndex(n=>n.pitch===p.pitch&&p.t>=n.start&&p.t<n.start+n.len);
+ if(tool==='multi'||(tool==='select'&&(hit<0||e.shiftKey))||tool==='erase'){
+  blockEdit(e);
+  box={id:e.pointerId,point:pitchPoint(e),hit,append:tool==='multi'||e.shiftKey,base:priorSelection.multi,erase:tool==='erase'};
+ }
+},true);
+canvas.addEventListener('pointermove',e=>{
+ if(fingers.has(e.pointerId)){
+  fingers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(panOrigin){
+   blockEdit(e);
+   if(fingers.size>=2){
+    const p=panOrigin;
+    if(!p.queued){p.queued=true;requestAnimationFrame(()=>{p.queued=false;if(panOrigin===p)panFrame()})}
+   }
+   return;
+  }
+ }
+ if(box?.id===e.pointerId){blockEdit(e);if(!box.erase)highlight(e)}
+},true);
+for(const event of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(event,e=>{
+ if(panOrigin?.queued&&fingers.has(e.pointerId))panFrame();
+ if(fingers.delete(e.pointerId)&&panOrigin){
+  blockEdit(e);
+  if(!fingers.size)panOrigin=null;
+  else if(fingers.size>=2)panOrigin=beginPan();
+  return;
+ }
+ if(box?.id!==e.pointerId)return;
+ blockEdit(e);
+ if(event==='pointerup'&&!box.erase)highlight(e);
+ const b=box;box=null;
+ if(event!=='pointerup'){restoreSelection(priorSelection);return}
+ if(b.erase){if(b.hit>=0){select(b.hit);$('del').click()}return}
+ if(!b.drag){
+  if(!b.append)select(-1);
+  else if(b.hit>=0){selected=-1;if(multi.has(b.hit))multi.delete(b.hit);else multi.add(b.hit)}
+ }
+ $('selectionCount').textContent=multi.size?multi.size+' 音符選択':'';
+ draw();drawCurve();
+},true);
+
 function notePoint(e){let p=pitchPoint(e);return {t:p.t,pitch:Math.max(topPitch-rows+1,Math.min(topPitch,Math.round(p.p)))}}
-canvas.addEventListener('pointerdown',e=>{if(pitchPen||e.button!==0||gesture||tool==='pan'||tool==='multi')return;let p=notePoint(e);if(p.t<0||p.t>=limit)return;let i=notes.findIndex(n=>n.pitch===p.pitch&&p.t>=n.start&&p.t<n.start+n.len);if(tool==='erase'){if(i>=0){select(i);$('del').click()}return}if(i<0&&tool!=='add'){select(-1);return}e.preventDefault();canvas.setPointerCapture(e.pointerId);if(i>=0){select(i);let n=notes[i];gesture={id:e.pointerId,i,p,original:{...n},kind:n.start+n.len-p.t<Math.min(.3,n.len*.35)?'resize':'move'};preview={...n}}else{let start=Math.floor(p.t/step)*step;gesture={id:e.pointerId,i:-1,p,kind:'add',start};preview={start,pitch:p.pitch,len:step,lyric:$('lyric').value||'あ',flags:zeros()}}draw()});
+canvas.addEventListener('pointerdown',e=>{if(pitchPen||e.button!==0||gesture||tool==='multi')return;let p=notePoint(e);if(p.t<0||p.t>=limit)return;let i=notes.findIndex(n=>n.pitch===p.pitch&&p.t>=n.start&&p.t<n.start+n.len);if(i<0&&tool!=='add'){select(-1);return}e.preventDefault();canvas.setPointerCapture(e.pointerId);if(i>=0){select(i);let n=notes[i];gesture={id:e.pointerId,i,p,original:{...n},kind:n.start+n.len-p.t<Math.min(e.pointerType==='touch'?15/W:.3,n.len*.35)?'resize':'move'};preview={...n}}else{let start=Math.floor(p.t/step)*step;gesture={id:e.pointerId,i:-1,p,kind:'add',start};preview={start,pitch:p.pitch,len:step,lyric:$('lyric').value||'あ',flags:zeros()}}draw()});
 canvas.addEventListener('pointermove',e=>{if(gesture?.id!==e.pointerId)return;let g=gesture,p=notePoint(e);if(g.kind==='add'){let end=Math.max(0,Math.min(limit-step,Math.floor(p.t/step)*step));preview.start=Math.min(g.start,end);preview.len=Math.abs(end-g.start)+step}else if(g.kind==='move'){preview.start=Math.max(0,Math.min(limit-g.original.len,g.original.start+Math.round((p.t-g.p.t)/step)*step));preview.pitch=Math.max(topPitch-rows+1,Math.min(topPitch,g.original.pitch+p.pitch-g.p.pitch))}else preview.len=Math.max(Math.min(step,limit-preview.start),Math.min(limit-preview.start,Math.round((g.original.len+p.t-g.p.t)/step)*step));draw()});
-for(const k of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(k,e=>{if(gesture?.id!==e.pointerId)return;let g=gesture,n=preview;gesture=null;preview=null;if(k==='pointerup'&&!overlaps(n.start,n.len,g.i)){if(g.i<0||n.start!==g.original.start||n.len!==g.original.len||n.pitch!==g.original.pitch){snapshot();if(g.i<0){notes.push(n);select(notes.length-1)}else{notes[g.i]=n;select(g.i)}}}else if(k==='pointerup')status('音符が重なるため変更できません');update()});
+for(const k of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(k,e=>{if(gesture?.id!==e.pointerId)return;let g=gesture,n=preview;
+ if(k==='pointerup'&&g.i>=0&&g.original.start===n.start&&g.original.pitch===n.pitch&&g.original.len===n.len&&document.body.classList.contains('handheld')){
+  if(lastTap?.i===g.i&&e.timeStamp-lastTap.time<360){
+   $('toneSheet').hidden=true;$('toneBtn').setAttribute('aria-pressed','false');showInspector();
+   $('lyric').focus({preventScroll:true});$('lyric').select();lastTap=null;
+  }else lastTap={i:g.i,time:e.timeStamp};
+ }else lastTap=null;
+ gesture=null;preview=null;if(k==='pointerup'&&!overlaps(n.start,n.len,g.i)){if(g.i<0||n.start!==g.original.start||n.len!==g.original.len||n.pitch!==g.original.pitch){snapshot();if(g.i<0){notes.push(n);select(notes.length-1)}else{notes[g.i]=n;select(g.i)}}}else if(k==='pointerup')status('音符が重なるため変更できません');update()});
 let suppressClick=false;
-function pitchMode(){for(const k of ['select','add','erase','pan','multi']){$('tool-'+k).classList.toggle('primary',!pitchPen&&tool===k);$('tool-'+k).setAttribute('aria-pressed',String(!pitchPen&&tool===k))} $('pitchView').setAttribute('aria-pressed',String(pitchVisible));$('pitchPen').setAttribute('aria-pressed',String(pitchPen));$('pitchView').classList.toggle('primary',pitchVisible);$('pitchPen').classList.toggle('primary',pitchPen);$('roll').classList.toggle('pen',pitchPen||tool!=='pan');$('pitchHint').textContent=pitchPen?'音符の上を直接なぞって調声（±6半音）。スクロールは描画を解除。':({select:'選択：音符本体で移動、右端で長さ変更',add:'追加：タップで最短グリッド、ドラッグで長さ指定。音符本体で移動、右端で長さ変更',erase:'削除：音符をタップ',pan:'移動：指で画面をスクロール',multi:'複数選択：音符をタップして選択・解除'})[tool];draw() }
-for(const k of ['select','add','erase','pan','multi'])$('tool-'+k).onclick=()=>{tool=k;pitchPen=false;pitchMode()};
+function pitchMode(){for(const k of ['select','add','erase','multi']){$('tool-'+k).classList.toggle('primary',!pitchPen&&tool===k);$('tool-'+k).setAttribute('aria-pressed',String(!pitchPen&&tool===k))} $('pitchView').setAttribute('aria-pressed',String(pitchVisible));$('pitchPen').setAttribute('aria-pressed',String(pitchPen));$('pitchView').classList.toggle('primary',pitchVisible);$('pitchPen').classList.toggle('primary',pitchPen);$('roll').classList.toggle('pen',true);$('pitchHint').textContent=pitchPen?'音符の上を直接なぞって調声（±6半音）。':({select:'空白ドラッグで範囲選択・音符で移動・右端で長さ変更',add:'追加：タップで最短グリッド、ドラッグで長さ指定。音符本体で移動、右端で長さ変更',erase:'削除：音符をタップ',multi:'タップで選択・解除、ドラッグで範囲を追加'})[tool];draw() }
+for(const k of ['select','add','erase','multi'])$('tool-'+k).onclick=()=>{tool=k;pitchPen=false;pitchMode()};
 $('pitchView').onclick=()=>{pitchVisible=!pitchVisible;if(!pitchVisible)pitchPen=false;pitchMode()};$('pitchPen').onclick=()=>{pitchPen=!pitchPen;if(pitchPen)pitchVisible=true;pitchMode()};
 function pitchPoint(e){let r=canvas.getBoundingClientRect();return {t:((e.clientX-r.left)*canvas.width/r.width-L)/W,p:topPitch+.5-(e.clientY-r.top)*canvas.height/r.height/H}}
 function paintPitch(a,b){let lo=Math.min(a.t,b.t),hi=Math.max(a.t,b.t);for(const n of notes){if(n.start>hi||n.start+n.len<lo)continue;let from=Math.max(0,Math.ceil((lo-n.start)/n.len*64)),to=Math.min(64,Math.floor((hi-n.start)/n.len*64));if(from>to){from=to=Math.max(0,Math.min(64,Math.round((b.t-n.start)/n.len*64)))}n.curves=cleanCurves(n.curves);for(let i=from;i<=to;i++){let t=n.start+n.len*i/64,k=a.t===b.t?1:Math.max(0,Math.min(1,(t-a.t)/(b.t-a.t)));n.curves[0][i]=$('curveErase').checked?0:Math.max(-1,Math.min(1,(a.p+(b.p-a.p)*k-n.pitch)/6))}}draw();drawCurve()}
@@ -28,7 +152,7 @@ for(const k of ['pointerup','pointercancel','lostpointercapture'])canvas.addEven
 function overlaps(start,len,except=-1){return notes.some((n,i)=>i!==except&&start<n.start+n.len-1e-7&&n.start<start+len-1e-7)}
 function mono(ns){let end=-Infinity;for(const n of [...ns].sort((a,b)=>a.start-b.start)){if(n.start<end-1e-7)throw Error('重なった音符があります。単旋律のデータを使用してください');end=n.start+n.len}return ns}
 function edit(fn){if(!notes[selected])return;let old=structuredClone(notes[selected]);snapshot();fn(notes[selected]);if(overlaps(notes[selected].start,notes[selected].len,selected)){notes[selected]=old;history.pop();select(selected);status('音符が重なるため変更できません');return}update()}
-$('lyric').onchange=()=>edit(n=>n.lyric=$('lyric').value);$('pitch').onchange=()=>edit(n=>n.pitch=Math.max(topPitch-rows+1,Math.min(topPitch,+$('pitch').value||60)));$('len').onchange=()=>edit(n=>n.len=Math.max(.01,Math.min(limit-n.start,+$('len').value||1)));$('del').onclick=()=>{if(selected<0)return;snapshot();notes.splice(selected,1);select(-1);update()};$('undo').onclick=()=>{if(history.length){notes=JSON.parse(history.pop());select(-1);update()}};$('bpm').onchange=persist;$('mode').onchange=persist;
+$('lyric').onchange=()=>edit(n=>n.lyric=$('lyric').value);$('pitch').onchange=()=>edit(n=>n.pitch=Math.max(topPitch-rows+1,Math.min(topPitch,+$('pitch').value||60)));$('len').onchange=()=>edit(n=>n.len=Math.max(.01,Math.min(limit-n.start,+$('len').value||1)));$('del').onclick=()=>{if(selected<0)return;snapshot();notes.splice(selected,1);select(-1);update()};$('undo').onclick=()=>{if(history.length){redoNotes.push(JSON.stringify(notes));notes=JSON.parse(history.pop());select(-1);update()}};$('bpm').onchange=persist;$('mode').onchange=persist;
 defs.forEach(([k,name,min,max],i)=>{let l=document.createElement('label');l.innerHTML=`${name} (${k}) <span id="v${i}">0</span><input id="f${i}" type="range" min="${min}" max="${max}" value="0">`;$('flags').append(l);$('f'+i).oninput=e=>{$('v'+i).textContent=e.target.value};$('f'+i).onchange=e=>edit(n=>n.flags[i]=+e.target.value)});$('reset').onclick=()=>{edit(n=>n.flags=zeros());select(selected)};
 function decodeName(a,utf){try{return new TextDecoder(utf?'utf-8':'utf-8',{fatal:true}).decode(a)}catch{return new TextDecoder('shift_jis').decode(a)}}
 async function unzip(file){
@@ -39,21 +163,25 @@ $('zip').addEventListener('click',()=>{$('zip').value=''});$('zip').onchange=asy
 let bankLabel='音源未選択';
 $('source').onchange=()=>{if(busy){$('source').value=demo?'demo':'voice';return}stop();demo=$('source').value==='demo';bankId++;cache.clear();$('bank').textContent=demo?'テスト音（合成母音風）':bankLabel;$('bankIcon').hidden=demo||!iconURL;status(demo?'テスト音を選択しました。':'UTAU合成音声を選択しました。'+(bank.size?'':' 音源ZIPを選択してください。'))};
 async function sample(n){if(demo){let a=new Float32Array(R/2);for(let i=0;i<a.length;i++){let t=i/R;a[i]=(.24*Math.sin(2*Math.PI*220*t)+.12*Math.sin(2*Math.PI*440*t)+.08*Math.sin(2*Math.PI*660*t))*Math.min(1,i/500,(a.length-i)/500)}return {samples:a,fixed:30,pre:0,over:0}}let o=bank.get(n.lyric);if(!o)throw Error('音源に「'+n.lyric+'」がありません');let a=decoded.get(o.wav);if(!a){let b=await audio().decodeAudioData((await extract(files.get(o.wav))).buffer),len=Math.round(b.duration*R);a=new Float32Array(len);for(let ch=0;ch<b.numberOfChannels;ch++){let src=b.getChannelData(ch);for(let i=0;i<len;i++){let t=i*b.sampleRate/R,j=Math.min(src.length-1,Math.floor(t));a[i]+=(src[j]+(src[Math.min(j+1,src.length-1)]-src[j])*(t-j))/b.numberOfChannels}}if(decoded.size>=4)decoded.delete(decoded.keys().next().value);decoded.set(o.wav,a)}let [offset,fixed,cut,pre,over]=o.nums,start=Math.max(0,Math.round(offset*44.1)),end=Math.min(a.length,Math.round(cut<0?start-cut*44.1:a.length-cut*44.1));if(end-start<2||end-start>R*20)throw Error('原音設定範囲が不正、または20秒超');return {samples:a.slice(start,end),fixed,pre,over}}
-async function mix(token,voiceOnly=false){const mixClips=voiceOnly?[]:clips.slice();if(notes.length&&!demo&&!bank.size)throw Error('音源を選択してください');if(!notes.length&&!mixClips.length)throw Error('音符または伴奏を入力してください');let unit=R*60/Math.max(40,Math.min(300,+$('bpm').value||120))/4,ns=phonemes(structuredClone(mono(notes)).map(n=>{if($('ab').checked){n.flags=zeros();n.curves=null}return n})),out=new Float32Array(Math.ceil(Math.max(0,...ns.map(n=>n.start+n.len),...mixClips.map(c=>c.start+c.buffer.duration*R/unit))*unit)+1);let lastEnd=0;
+async function mix(token,voiceOnly=false){const mixClips=voiceOnly?[]:clips.slice();if(notes.length&&!demo&&!bank.size)throw Error('音源を選択してください');if(!notes.length&&!mixClips.length)throw Error('音符または伴奏を入力してください');let unit=R*60/Math.max(40,Math.min(300,+$('bpm').value||120))/4,ns=phonemes(structuredClone(mono(notes)).map(n=>{if($('ab').checked){n.flags=zeros();n.curves=null}return n})),out=new Float32Array(Math.ceil(Math.max(0,...ns.map(n=>n.start+n.len),...mixClips.map(c=>c.start+c.buffer.duration*R/unit))*unit)+1);const links=ns.filter(n=>n.vcv).length;
+const missing=ns.filter(n=>n.fallback);
+$('links').textContent=demo||!ns.length||(!['auto','vcv'].includes($('mode').value)&&!ns.some(n=>n.joinStyle==='link'))?'':
+ '前回の合成　連続音接続 '+links+'か所'+(missing.length?' ／ '+missing.length+'か所は連続音が見つからず代用（'+missing.slice(0,3).map(n=>n.fallback+' → '+n.lyric).join('、')+'）':'');
+let lastEnd=0;
 for(let i=0;i<ns.length;i++){
  if(token!==generation)throw Error('中止');
  const n=ns[i],prev=ns[i-1],beat=Math.round(n.start*unit),end=Math.round((n.start+n.len)*unit);
  const joined=prev&&beat===lastEnd,ms=R/1000;
- const room=joined?Math.floor(prev.len*unit*.65):Math.max(0,beat-lastEnd);
+ const room=joined&&n.joinStyle==='cut'?0:joined?Math.floor(prev.len*unit*.65):Math.max(0,beat-lastEnd);
  const key=JSON.stringify([bankId,unit,n,room,end-beat,joined?prev.pitch:null,joined?prev.curves:null]);
  let item=cache.get(key);
  if(!item){
   const s=await sample(n),full=Math.max(0,Math.min(s.samples.length-1,Math.round(s.pre*ms)));
   // The first vowel in "a あ" already belongs to the previous note.
-  // Render the lead for the engine, but start playback at the second vowel.
-  const pre=n.repeatV&&joined?0:Math.min(full,room,n.lead==null?Infinity:Math.round(n.lead*unit));
+  // Render the lead for the engine, but keep only a short approach to the second vowel.
+  const pre=Math.min(full,room,n.repeatV&&joined?Math.round(12*ms):Infinity,n.lead==null?Infinity:Math.round(n.lead*unit));
   // Keep the recorded consonant at the project start. Crop excess lead only on connected notes.
-  const lead=joined?full:pre, length=Math.max(2,end-beat+lead);
+  const lead=(joined&&n.joinStyle!=='cut')||n.trimLead?full:pre, length=Math.max(2,end-beat+lead);
   const curves=packed(n,lead,length);
   if(joined&&n.vcv&&lead){
    const prior=cleanCurves(prev.curves)[0];
@@ -70,8 +198,8 @@ for(let i=0;i<ns.length;i++){
   cache.set(key,item);
  }
  const {y,pre,skip,over}=item,start=beat-pre;
- const span=joined?Math.max(0,Math.min(pre,over-skip)):0;
- let width=Math.min(span,Math.round(4*ms));
+ const span=joined?Math.max(0,Math.min(pre,over>0&&n.vcv?Math.max(over-skip,Math.min(over,Math.round(10*ms))):over-skip)):0;
+ let width=Math.min(span,Math.round((n.vcv?8:4)*ms));
  let cut=0,best=Infinity;
  // Compare waveform error at fixed timestamps. Never move the consonant or vowel anchor.
  for(let a=0;width&&a+width<=span;a+=12){
@@ -97,9 +225,20 @@ for(let i=0;i<ns.length;i++){
   }
   cut=at;width=short;
  }
+ // Match nearby voiced levels only at the seam. Keep the rest of the dynamics.
+ let gain=1;
+ const relax=Math.min(Math.round(ms*24),pre-cut);
+ if(n.vcv&&width>32&&relax>0){
+  let oldPower=0,newPower=0;
+  for(let j=cut;j<cut+width;j++){
+   oldPower+=out[start+j]**2;newPower+=y[skip+j]**2;
+  }
+  if(Math.min(oldPower,newPower)>width*.0001)
+   gain=Math.max(.8,Math.min(1.25,Math.sqrt(oldPower/newPower)));
+ }
  const edge=Math.min(n.repeatV?Math.round(5*ms):66,Math.floor((end-start)/3));
  if(joined&&!width){
-  const gap=Math.min(Math.max(0,-over),Math.max(0,Math.floor(prev.len*unit)-pre));
+  const gap=Math.min(n.joinStyle==='cut'?Math.min(Math.round(24*ms),Math.floor(prev.len*unit*.18)):Math.max(0,-over),Math.max(0,Math.floor(prev.len*unit)-pre));
   const stop=start-gap;
   out.fill(0,stop,start);
   const fade=Math.min(n.repeatV?Math.round(9*ms):edge,Math.floor((stop-Math.round(prev.start*unit))/3));
@@ -107,7 +246,8 @@ for(let i=0;i<ns.length;i++){
  }
  for(let j=cut;j<end-start;j++){
   const w=width?(j>=cut+width?1:.5-.5*Math.cos(Math.PI*(j-cut+1)/width)):j>=edge?1:Math.sin(Math.PI*.5*j/edge);
-  out[start+j]=(1-w)*out[start+j]+w*y[skip+j];
+  const match=j-cut<relax?1+(gain-1)*(1-(j-cut)/relax):1;
+  out[start+j]=(1-w)*out[start+j]+w*y[skip+j]*match;
  }
  lastEnd=end;status(`合成 ${i+1}/${ns.length}`);
 }
@@ -118,8 +258,8 @@ function encodeWav(y){let b=new ArrayBuffer(44+y.length*2),v=new DataView(b);for
 let wavURL, wavFile;
 function publishWav(blob){if(wavURL)URL.revokeObjectURL(wavURL);wavURL=URL.createObjectURL(blob);wavFile=new File([blob],'uta.wav',{type:'audio/wav'});const link=$('wavLink'),preview=$('wavPreview');link.href=wavURL;link.hidden=false;preview.src=wavURL;preview.hidden=false;$('exportStatus').textContent='書き出し完了。下のリンクから保存できます。';$('wavShare').hidden=!(navigator.canShare?.({files:[wavFile]}));}
 $('wavShare').onclick=async()=>{try{await navigator.share({files:[wavFile]})}catch(e){if(e.name!=='AbortError')$('exportStatus').textContent=String(e)}};
-async function run(exporting){if(busy)return;busy=true;$('source').disabled=$('zip').disabled=$('play').disabled=$('wav').disabled=true;let token=++generation;try{if(playing){playing.stop();playing=null}clock=null;if(!exporting){await audio().resume();if(audio().state!=='running')throw Error('音声再生が許可されていません。再生をもう一度押してください')}if(exporting){$('exportPanel').hidden=false;$('wavLink').hidden=$('wavPreview').hidden=$('wavShare').hidden=true;$('exportStatus').textContent='WAVを生成中…';}let y=await mix(token,exporting&&$('exportMode').value==='voice');if(token!==generation){if(exporting)$('exportStatus').textContent='中止しました';return;}if(exporting){publishWav(encodeWav(y));status('WAV出力完了')}else{let a=audio(),b=a.createBuffer(1,y.length,R);b.copyToChannel(y,0);playing=a.createBufferSource();playing.buffer=b;playing.connect(a.destination);let offset=head/unitsPerSecond();if(offset>=b.duration-.01)offset=0;clock={time:a.currentTime,head:offset*unitsPerSecond(),rate:unitsPerSecond()};playing.onended=()=>{if(token===generation){head=b.duration*unitsPerSecond();clock=null;playing=null;status('再生終了')}};playing.start(0,offset);status('再生中')}}catch(e){status(String(e));if(exporting)$('exportStatus').textContent='出力失敗: '+String(e)}finally{busy=false;$('source').disabled=$('zip').disabled=$('play').disabled=$('wav').disabled=false}}
-$('play').onclick=()=>run(false);$('wav').onclick=()=>run(true);$('save').onclick=()=>download(new Blob([JSON.stringify(projectData())],{type:'application/json'}),'uta-project.json');$('open').onclick=()=>$('project').click();function restore(p){if(!Array.isArray(p.notes)||p.notes.length>2000)throw Error('プロジェクト形式エラー');mono(p.notes);resizeRoll(p.notes);notes=p.notes.map(n=>{if(!Number.isFinite(n.start)||n.start<0||n.start>=limit||!Number.isInteger(n.pitch)||n.pitch<12||n.pitch>108||!Number.isFinite(n.len)||n.len<=0||n.start+n.len>limit||typeof n.lyric!=='string'||!Array.isArray(n.flags)||n.flags.length!==8||n.flags.some((v,i)=>!Number.isFinite(v)||v<defs[i][2]||v>defs[i][3]))throw Error('音符データ不正');n.curves=cleanCurves(n.curves);return n});$('bpm').value=Math.max(40,Math.min(300,+p.bpm||120));if(p.mode)$('mode').value=p.mode;if([.5,1,2,4].includes(+p.step)){step=+p.step;$('snap').value=step}head=Number(p.head)||0;select(-1);update()};$('project').onchange=async()=>{try{restore(JSON.parse(await $('project').files[0].text()));status('プロジェクトを開きました。音源は別途選択してください。')}catch(e){status(String(e))}};function cleanCurves(v){return Array.from({length:11},(_,k)=>Array.from({length:65},(_,i)=>Math.max(-1,Math.min(1,Number(v?.[k]?.[i])||0))))}
+async function run(exporting){if(busy)return;busy=true;$('source').disabled=$('zip').disabled=$('play').disabled=$('wav').disabled=true;let token=++generation;try{if(playing){playing.stop();playing=null}clock=null;if(!exporting){await audio().resume();if(audio().state!=='running')throw Error('音声再生が許可されていません。再生をもう一度押してください')}if(exporting){$('exportPanel').hidden=false;$('wavLink').hidden=$('wavPreview').hidden=$('wavShare').hidden=true;$('exportStatus').textContent='WAVを生成中…';}let y=await mix(token,exporting&&$('exportMode').value==='voice');if(token!==generation){if(exporting)$('exportStatus').textContent='中止しました';return;}if(exporting){publishWav(encodeWav(y));status('WAV出力完了')}else{let a=audio(),b=a.createBuffer(1,y.length,R);b.copyToChannel(y,0);playing=a.createBufferSource();playing.buffer=b;playing.connect(a.destination);let offset=head/unitsPerSecond();if(offset>=b.duration-.01)offset=0;clock={time:a.currentTime,head:offset*unitsPerSecond(),rate:unitsPerSecond()};setRepeat(playing,clock);if(clock.cycle){clock.head=clock.cycle[0];offset=clock.head/clock.rate}playing.onended=()=>{if(token===generation){head=b.duration*unitsPerSecond();clock=null;playing=null;status('再生終了')}};playing.start(0,offset);status('再生中')}}catch(e){status(String(e));if(exporting)$('exportStatus').textContent='出力失敗: '+String(e)}finally{busy=false;$('source').disabled=$('zip').disabled=$('play').disabled=$('wav').disabled=false}}
+$('play').onclick=()=>run(false);$('wav').onclick=()=>run(true);$('save').onclick=()=>download(new Blob([JSON.stringify(projectData())],{type:'application/json'}),($('songName').value.trim()||'uta-project')+'.json');$('open').onclick=()=>$('project').click();function restore(p){if(!Array.isArray(p.notes)||p.notes.length>2000)throw Error('プロジェクト形式エラー');mono(p.notes);resizeRoll(p.notes);notes=p.notes.map(n=>{if(!Number.isFinite(n.start)||n.start<0||n.start>=limit||!Number.isInteger(n.pitch)||n.pitch<12||n.pitch>108||!Number.isFinite(n.len)||n.len<=0||n.start+n.len>limit||typeof n.lyric!=='string'||!Array.isArray(n.flags)||n.flags.length!==8||n.flags.some((v,i)=>!Number.isFinite(v)||v<defs[i][2]||v>defs[i][3]))throw Error('音符データ不正');if(!['link','cut'].includes(n.joinStyle))delete n.joinStyle;n.curves=cleanCurves(n.curves);return n});$('bpm').value=Math.max(40,Math.min(300,+p.bpm||120));if(p.mode)$('mode').value=p.mode;if([.5,1,2,4].includes(+p.step)){step=+p.step;$('snap').value=step}head=Number(p.head)||0;$('songName').value=String(p.title||'').slice(0,60);history=[];redoNotes=[];select(-1);update()};$('project').onchange=async()=>{try{restore(JSON.parse(await $('project').files[0].text()));status('プロジェクトを開きました。音源は別途選択してください。')}catch(e){status(String(e))}};function cleanCurves(v){return Array.from({length:11},(_,k)=>Array.from({length:65},(_,i)=>Math.max(-1,Math.min(1,Number(v?.[k]?.[i])||0))))}
 function packed(n,pre,length){let v=cleanCurves(n.curves),a=new Float32Array(715);for(let k=0;k<11;k++)for(let i=0;i<65;i++){let t=Math.max(0,(i/64*length-pre)/Math.max(1,length-pre))*64,j=Math.min(64,Math.floor(t));a[k*65+i]=(v[k][j]+(v[k][Math.min(64,j+1)]-v[k][j])*(t-j))*(k===0?600:100)}return a}
 function drawCurve(){let el=$('curve'),g=el.getContext('2d'),w=canvas.width,h=el.height;if(el.width!==w)el.width=w;g.clearRect(0,0,w,h);g.strokeStyle='#ddd';for(let i=0;i<limit;i+=4){g.beginPath();g.moveTo(L+i*W,0);g.lineTo(L+i*W,h);g.stroke()}g.beginPath();g.moveTo(L,h/2);g.lineTo(w,h/2);g.stroke();let k=+$('curveType').value;for(const n of notes){g.fillStyle='#f2f2f2';g.fillRect(L+n.start*W,0,n.len*W,h);g.strokeStyle='#575757';g.lineWidth=2;g.beginPath();cleanCurves(n.curves)[k].forEach((v,i)=>{let x=L+(n.start+n.len*i/64)*W,y=(1-v)*h/2;i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke()}}
 let drawing=false,last=null;function stroke(e){let el=$('curve'),r=el.getBoundingClientRect(),t=((e.clientX-r.left)*el.width/r.width-L)/W,v=Math.max(-1,Math.min(1,1-2*(e.clientY-r.top)/r.height)),a=last||{t,v};for(const n of notes){if(n.start>Math.max(a.t,t)||n.start+n.len<Math.min(a.t,t))continue;n.curves=cleanCurves(n.curves);let arr=n.curves[+$('curveType').value],lo=Math.max(0,Math.round((Math.min(a.t,t)-n.start)/n.len*64)),hi=Math.min(64,Math.round((Math.max(a.t,t)-n.start)/n.len*64));for(let i=lo;i<=hi;i++){let f=t===a.t?1:Math.max(0,Math.min(1,(n.start+n.len*i/64-a.t)/(t-a.t)));arr[i]=$('curveErase').checked?0:a.v+(v-a.v)*f}}last={t,v};drawCurve();draw()}
@@ -132,11 +272,33 @@ function consonants(s){s=s.replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCod
 function mapped(a,p){let m=prefixMap.get(p);return m&&bank.has(m[0]+a+m[1])?m[0]+a+m[1]:bank.has(a)?a:null}
 // Recognize both kana and directly entered VCV aliases.
 function repeatedVowel(left,right){
- const kana=right.normalize('NFKC').trim().replace(/^[-aiueon]\s+/i,'');
- return /^[あいうえおアイウエオ]$/.test(kana)&&left===vowel(kana);
+ const plain=s=>s.normalize('NFKC').trim().replace(/^[-aiueon]\s+/i,'');
+ return /^[あいうえおアイウエオ]$/.test(plain(left))&&/^[あいうえおアイウエオ]$/.test(plain(right))&&vowel(left)===vowel(right);
 }
-function phonemes(ns){ns.sort((a,b)=>a.start-b.start);if(demo)return ns;let mode=$('mode').value,out=[];for(let i=0;i<ns.length;i++){let n=ns[i],prev=ns[i-1],next=ns[i+1],v=prev&&Math.abs(prev.start+prev.len-n.start)<1e-6?vowel(prev.lyric):'-',raw=n.lyric,vcv=[v+' '+raw,'- '+raw],cv=[raw,'- '+raw],choices=mode==='cv'?cv:mode==='cvvc'?cv:[vcv[0],...cv,vcv[1]];let alias=choices.map(a=>mapped(a,n.pitch)).find(Boolean)||raw;let vc=next&&Math.abs(n.start+n.len-next.start)<1e-6&&vowel(raw)!=='-'&&consonants(next.lyric).map(c=>vowel(raw)+' '+c).map(a=>mapped(a,n.pitch)).find(Boolean);let nextVCV=next&&mapped(vowel(raw)+' '+next.lyric,next.pitch);const part={...n,lyric:alias,repeatV:repeatedVowel(v,raw),vcv:v!=='-'&&alias===mapped(vcv[0],n.pitch)};
-if(vc&&(mode==='cvvc'||mode==='auto'&&!nextVCV)){
+function findVCV(v,raw,pitch){
+ const key=v+' '+raw;
+ return mapped(key,pitch)||mapped(v+'　'+raw,pitch)||mapped(v+raw,pitch);
+}
+function phonemes(ns){
+ ns.sort((a,b)=>a.start-b.start);
+ if(demo)return ns;
+ let mode=$('mode').value,out=[];
+ for(let i=0;i<ns.length;i++){
+  const n=ns[i],prev=ns[i-1],next=ns[i+1];
+  const adjacent=prev&&Math.abs(prev.start+prev.len-n.start)<1e-6;
+  const v=adjacent?vowel(prev.lyric):'-',cut=n.joinStyle==='cut',link=n.joinStyle==='link';
+  const raw=n.joinStyle&&n.joinStyle!=='auto'?n.lyric.replace(/^[-aiueon]\s+/i,''):n.lyric;
+  const prefer=link||mode==='auto'||mode==='vcv';
+  const connected=!cut&&prefer&&v!=='-'&&findVCV(v,raw,n.pitch);
+  const initial=findVCV('-',raw,n.pitch),single=mapped(raw,n.pitch);
+  const fallbackVCV=cut&&!initial&&!single&&findVCV(v,raw,n.pitch);
+  const alias=connected||((cut||prefer&&v==='-')?initial||single:single||initial)||fallbackVCV||n.lyric;
+  const part={...n,lyric:alias,trimLead:!!fallbackVCV,repeatV:!link&&!cut&&v!=='-'&&repeatedVowel(prev.lyric,raw),
+   vcv:!cut&&v!=='-'&&!!(connected||/^[aiueon]\s+/i.test(raw))};
+  if(v!=='-'&&prefer&&!cut&&!part.vcv&&n.lead==null)part.fallback=v+' '+raw;
+  const vc=next&&next.joinStyle!=='cut'&&next.joinStyle!=='link'&&Math.abs(n.start+n.len-next.start)<1e-6&&vowel(raw)!=='-'&&consonants(next.lyric).map(c=>mapped(vowel(raw)+' '+c,n.pitch)).find(Boolean);
+  const nextVCV=next&&findVCV(vowel(raw),next.lyric,next.pitch);
+  if(vc&&(mode==='cvvc'||mode==='auto'&&!nextVCV)){
  const cvAlias=mapped(next.lyric,next.pitch)||mapped('- '+next.lyric,next.pitch);
  const settings=bank.get(cvAlias)?.nums, scale=unitsPerSecond()/1000;
  const lead=Math.min(32,Math.max(0,(settings?.[3]||0)-Math.max(0,settings?.[4]||0)))*scale;
@@ -148,7 +310,7 @@ if(vc&&(mode==='cvvc'||mode==='auto'&&!nextVCV)){
    return row[j]+(row[Math.min(64,j+1)]-row[j])*(x-j);
   }));
   out.push({...part,len:n.len-tail,curves:slice(0,split)},
-    {...n,lead:null,lyric:vc,start:n.start+n.len-tail,len:tail,curves:slice(split,1)});
+    {...n,joinStyle:null,lead:null,lyric:vc,start:n.start+n.len-tail,len:tail,curves:slice(split,1)});
   next.lead=lead;
   continue;
  }
@@ -167,17 +329,45 @@ let drag=null;ac.onpointerdown=e=>{let x=(e.clientX-ac.getBoundingClientRect().l
 for(const id of ['roll','audioRoll','curveRoll'])$(id).addEventListener('scroll',()=>{for(const other of ['roll','audioRoll','curveRoll'])if(other!==id&&$(other).scrollLeft!==$(id).scrollLeft)$(other).scrollLeft=$(id).scrollLeft});$('bpm').addEventListener('change',()=>{try{grow(Math.max(0,...clips.map(b=>b.start+b.buffer.duration*unitsPerSecond())))}catch(e){status(e.message)}});
 
 
-function currentHead(){return clock?clock.head+(audio().currentTime-clock.time)*clock.rate:head}
+function loopBounds(max){
+ const ns=targets();
+ if(!ns.length)return [0,max];
+ const a=Math.max(0,ns[0].start),b=Math.min(max,Math.max(...ns.map(n=>n.start+n.len)));
+ return b>a?[a,b]:[0,max];
+}
+function setRepeat(src,timer){
+ if($('loop').getAttribute('aria-pressed')!=='true'){src.loop=false;timer.cycle=null;return}
+ const [a,b]=loopBounds(src.buffer.duration*timer.rate);
+ src.loopStart=a/timer.rate;src.loopEnd=b/timer.rate;
+ src.loop=true;timer.cycle=[a,b];
+}
+$('loop').onclick=()=>{
+ const on=$('loop').getAttribute('aria-pressed')!=='true';
+ $('loop').setAttribute('aria-pressed',String(on));
+ $('loop').textContent=on?(targets().length?'範囲 ↻':'全体 ↻'):'ループ';
+ if(playing&&clock){
+  const pos=currentHead();
+  clock.head=pos;clock.time=audio().currentTime;setRepeat(playing,clock);
+  if(on&&(pos<clock.cycle[0]||pos>=clock.cycle[1])){stop();head=loopBounds(limit)[0];run(false)}
+ }
+};
+function currentHead(){
+ if(!clock)return head;
+ let t=clock.head+(audio().currentTime-clock.time)*clock.rate;
+ if(clock.cycle){const [a,b]=clock.cycle;if(t>=b)t=a+(t-a)%(b-a)}
+ return t;
+}
 function seek(t){if(playing||busy)stop();head=Math.max(0,Math.min(limit,t));persist()}
-$('ruler').addEventListener('pointerdown',e=>seek((e.clientX-$('ruler').getBoundingClientRect().left-L)/W));
+function scrub(e){seek((e.clientX-$('ruler').getBoundingClientRect().left-L)/W)}
+$('ruler').onpointerdown=e=>{e.target.setPointerCapture(e.pointerId);scrub(e)};
+$('ruler').onpointermove=e=>{if(e.target.hasPointerCapture(e.pointerId))scrub(e)};
 $('rewind').onclick=()=>seek(0);
-function frame(){let t=currentHead(),x=L+t*W-$('roll').scrollLeft;for(const id of ['headLine','headAudio']){$(id).style.left=x+'px';$(id).hidden=x<0||x>$('roll').clientWidth} $('position').textContent=(t/unitsPerSecond()).toFixed(2)+' 秒';let r=$('ruler');if(r.width!==canvas.width)r.width=canvas.width;let g=r.getContext('2d');g.clearRect(0,0,r.width,28);g.fillStyle='#333';for(let i=0;i<limit;i+=16){g.fillText(String(i/16+1),L+i*W+3,16)}g.fillRect(L+t*W-2,0,4,28);requestAnimationFrame(frame)}
+function frame(){let t=currentHead(),x=L+t*W-$('roll').scrollLeft;if(clock&&!fingers.size&&(x<0||x>$('roll').clientWidth-8))$('roll').scrollLeft=Math.max(0,L+t*W-60);for(const id of ['headLine','headAudio']){$(id).style.left=x+'px';$(id).hidden=x<0||x>$('roll').clientWidth} $('position').textContent=(t/unitsPerSecond()).toFixed(2)+' 秒';let r=$('ruler');if(r.width!==canvas.width)r.width=canvas.width;let g=r.getContext('2d');g.clearRect(0,0,r.width,28);g.fillStyle='#333';for(let i=0;i<limit;i+=16){g.fillText(String(i/16+1),L+i*W+3,16)}g.fillRect(L+t*W-2,0,4,28);requestAnimationFrame(frame)}
 requestAnimationFrame(frame);
 $('roll').addEventListener('scroll',()=>{$('rulerRoll').scrollLeft=$('roll').scrollLeft});
 $('snap').onchange=()=>{step=+$('snap').value;update()};
 function zoom(){let r=$('roll'),t=(r.scrollLeft+r.clientWidth/2-L)/W,p=(r.scrollTop+r.clientHeight/2)/H;W=Math.min(+$('zoomX').value,Math.floor(16000/limit));H=+$('zoomY').value;canvas.width=L+limit*W;canvas.height=rows*H;update();r.scrollLeft=L+t*W-r.clientWidth/2;r.scrollTop=p*H-r.clientHeight/2}
 $('zoomX').oninput=$('zoomY').oninput=zoom;
-canvas.addEventListener('pointerdown',e=>{if(tool!=='multi'||pitchPen)return;let p=notePoint(e),i=notes.findIndex(n=>n.pitch===p.pitch&&p.t>=n.start&&p.t<n.start+n.len);if(i>=0){if(multi.has(i))multi.delete(i);else multi.add(i);selected=-1;draw();$('selectionCount').textContent=multi.size+' 音符選択'}});
 function targets(){return (multi.size?[...multi]:selected>=0?[selected]:[]).map(i=>notes[i]).filter(Boolean).sort((a,b)=>a.start-b.start)}
 $('all').onclick=()=>{selected=-1;multi=new Set(notes.map((_,i)=>i));draw();$('selectionCount').textContent=multi.size+' 音符選択'};
 $('copy').onclick=()=>{clipboard=structuredClone(targets());status(clipboard.length+' 音符コピー')};
@@ -218,3 +408,116 @@ if(window.ResizeObserver){
  const toolbarObserver=new ResizeObserver(fitEditor);
  for(const id of ['play','tool-select','snap'])toolbarObserver.observe($(id).parentElement);
 }
+
+const compactScreen=matchMedia('(max-width:900px), (pointer:coarse) and (max-height:600px)');
+const piano=$('roll').parentElement, inspector=$('joinStyle').closest('section'),tone=$('flags').closest('section');
+const moves=new Map();
+function dock(node,dest,before=null){
+ const mark=document.createComment('original position');
+ node.before(mark);moves.set(node,mark);dest.insertBefore(node,before);
+}
+function showInspector(){
+ if(!document.body.classList.contains('handheld'))return;
+ const box=$('inspector'),many=multi.size>0;
+ box.hidden=!$('toneSheet').hidden||(!many&&!notes[selected]);
+ box.classList.toggle('multi',many);
+}
+function panel(id){
+ const el=$(id);el.showModal();el.scrollTop=0;
+ $('audioRoll').scrollLeft=$('roll').scrollLeft;
+}
+function refreshMobile(){
+ const s=$('status').textContent;
+ $('message').textContent=s==='停止'||s==='再生終了'?$('bank').textContent:s;
+ const icon=$('bankIcon');
+ $('portrait').hidden=icon.hidden;
+ if(!icon.hidden&&$('portrait').src!==icon.src)$('portrait').src=icon.src;
+ $('singerBtn').title=$('bank').textContent;
+}
+function placeTools(){
+ const mobile=compactScreen.matches;
+ if(mobile===document.body.classList.contains('handheld'))return;
+ if(mobile&&document.body.classList.contains('expanded'))expandEditor(false);
+ document.body.classList.toggle('handheld',mobile);
+ $('studio').hidden=!mobile;
+ if(mobile){
+  $('tool-multi').textContent='複数';$('pitchView').textContent='ピッチ表示';$('pitchView').setAttribute('aria-label','ピッチ表示');
+  $('pitchPen').textContent='ピッチ描画';
+  dock(document.querySelector('header'),$('filesPanel'));
+  dock($('play').closest('section'),$('filesPanel'));
+  dock($('exportPanel'),$('filesPanel'));
+  for(const id of ['tools','rulerRoll'])dock($(id),$('mobileEditor'));
+  dock(piano,$('mobileEditor'));
+  dock($('snap').closest('section'),$('gridPanel'));
+  dock($('audiofile').closest('section'),$('gridPanel'));
+  dock($('audioRoll').parentElement,$('gridPanel'));
+  dock($('position'),$('mobileState'));
+  dock(inspector,$('inspector'));dock(tone,$('toneSheet'));
+  dock($('undo'),$('deck'),$('redo'));
+  for(const id of ['stop','play'])dock($(id),$('deck'),$('loop'));
+  $('undo').textContent='戻す';$('redo').textContent='やり直す';
+  $('len').parentElement.lastChild.textContent='';
+  $('len').title='16分音符単位';
+  refreshMobile();showInspector();
+ }else{
+  for(const d of document.querySelectorAll('#studio dialog[open]'))d.close();
+  for(const [node,mark] of [...moves].reverse())mark.replaceWith(node);
+  moves.clear();$('tool-multi').textContent='複数選択';$('pitchView').textContent='ピッチ表示';$('pitchPen').textContent='ピッチを描く';$('undo').textContent='元に戻す';
+  $('len').parentElement.lastChild.textContent='（16分音符単位）';
+ }
+ $('rulerRoll').scrollLeft=$('roll').scrollLeft;
+ fitEditor();
+}
+$('menuBtn').onclick=$('singerBtn').onclick=()=>panel('filesPanel');
+$('gridBtn').onclick=()=>panel('gridPanel');
+for(const d of document.querySelectorAll('#studio dialog')){
+ d.querySelector('button').onclick=()=>d.close();
+ d.onclick=e=>{if(e.target===d&&e.clientY<d.getBoundingClientRect().top)d.close()};
+}
+$('toneBtn').onclick=()=>{
+ const t=$('toneSheet');t.hidden=!t.hidden;
+ $('toneBtn').setAttribute('aria-pressed',String(!t.hidden));
+ showInspector();if(!t.hidden)$('curveRoll').scrollLeft=$('roll').scrollLeft;
+};
+$('quickSave').onclick=()=>$('save').click();
+$('songName').onchange=persist;
+$('lyric').onkeydown=e=>{
+ if(e.key!=='Enter'||e.isComposing||!notes[selected])return;
+ e.preventDefault();
+ if(e.target.value!==notes[selected].lyric)$('lyric').onchange();
+ const now=notes[selected].start,next=notes.filter(n=>n.start>now).sort((a,b)=>a.start-b.start)[0];
+ if(!next){e.target.blur();return}
+ select(notes.indexOf(next));e.target.select();
+ $('roll').scrollLeft=Math.max(0,L+next.start*W-80);
+ $('roll').scrollTop=(topPitch-next.pitch)*H-$('roll').clientHeight/2;
+};
+$('songName').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)e.target.blur()};
+const watchState=new MutationObserver(refreshMobile);
+for(const id of ['status','bankIcon','bank'])watchState.observe($(id),{childList:true,attributes:true,subtree:true,characterData:true});
+compactScreen.addEventListener('change',placeTools);
+placeTools();
+function adjustScreen(){
+ if(!window.visualViewport)return;
+ const v=visualViewport;
+ if(v.scale!==1)return;
+ $('studio').style.setProperty('--vh',v.height+'px');
+ $('studio').style.top=v.offsetTop+'px';
+}
+window.visualViewport?.addEventListener('resize',adjustScreen);
+window.visualViewport?.addEventListener('scroll',adjustScreen);
+adjustScreen();
+function syncJoin(){showInspector();
+ if(!playing&&$('loop').getAttribute('aria-pressed')==='true')$('loop').textContent=targets().length?'範囲 ↻':'全体 ↻';
+ const list=multi.size?[...multi].map(i=>notes[i]).filter(Boolean):notes[selected]?[notes[selected]]:[];
+ const field=$('joinStyle'),value=list[0]?.joinStyle||'auto';
+ field.disabled=!list.length;
+ field.value=!list.length?'none':list.some(n=>(n.joinStyle||'auto')!==value)?'mixed':value;
+ $('joinCount').textContent=list.length?list.length+'音符を選択中':'';
+}
+$('joinStyle').onchange=e=>{
+ const list=targets();
+ if(!list.length)return;
+ snapshot();
+ for(const n of list)n.joinStyle=e.target.value;
+ update();
+};

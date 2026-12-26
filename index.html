@@ -1,4 +1,4 @@
-<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>UTAえないこともない</title><style>
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>UTAえないこともない</title><style>
 *{box-sizing:border-box}body{font:15px system-ui,sans-serif;margin:0;background:#f6f6f6;color:#313131}header,section{padding:12px 16px;background:white;border-bottom:1px solid #ddd}h1{font-size:20px;margin:0 0 8px}button,input,select{font:inherit}button{border:1px solid #cbcbcb;border-radius:7px;background:white;padding:10px;cursor:pointer}button.primary{background:#575757;color:white;border-color:#575757}button:disabled{opacity:.5}label{display:inline-flex;align-items:center;gap:5px}input[type=number]{width:72px}input[type=text]{width:110px} .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.roll{overflow:auto;background:#fff;height: min(43vh,360px);touch-action:pan-x pan-y}canvas{display:block;touch-action:manipulation}.roll.pen,.roll.pen canvas{touch-action:none}.roll.pen canvas{cursor:crosshair} .flags{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px}.flags label{display:flex;flex-wrap:wrap}.flags input{width:100%;accent-color:#575757}small{color:#6e6e6e}#status{min-height:24px;white-space:pre-wrap}footer{padding:12px} @media(max-width:600px){header,section{padding:9px}h1{font-size:18px}.flags{grid-template-columns:repeat(2,1fr)}}
 .upload{display:flex;flex-direction:column;align-items:flex-start;max-width:100%}.upload input{max-width:100%}#status{margin-top:8px;padding:8px;background:#f2f2f2;overflow-wrap:anywhere}#pitchHint{flex-basis:100%;font-weight:bold}
 body{background:#f5f5f5;color:#171717;line-height:1.5}header,section{border-color:#e5e5e5;padding:14px 18px}header{border-top:3px solid #171717}h1{font-weight:650;letter-spacing:.02em}h1 small{font-weight:400;font-size:12px}button,input,select{color:#171717}button,select,input[type=number],input[type=text]{border:1px solid #d4d4d4;border-radius:6px;background:#fff;padding:8px 10px}button.primary{background:#171717;border-color:#171717;color:white}button:hover:not(:disabled):not(.primary){background:#f2f2f2}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #555;outline-offset:2px}#status{background:#fafafa;border:1px solid #e5e5e5;border-radius:6px;padding:9px 12px}#bankIcon{border-radius:8px;border:1px solid #e5e5e5}#bank{overflow-wrap:anywhere;min-width:0}a{color:#171717;text-decoration:underline}.bar{gap:10px}#pitchHint{font-weight:500}.roll{border-bottom:1px solid #ddd}input[type=range]{accent-color:#222} @media(max-width:600px){header,section{padding:10px 12px}.bar{gap:7px}button,select{min-height:40px}}
@@ -17,4 +17,94 @@ body{background:#f5f5f5;color:#171717;line-height:1.5}header,section{border-colo
  body.expanded #roll{height:max(260px,calc(100dvh - var(--above,190px)))!important;resize:none;min-height:0}
  body.expanded #wideRoll{background:#111;color:white}
 }
-</style><header><h1>UTAえないこともない <small>α 0.12</small></h1><div class="bar"><label class="upload">音源ZIPを選択<input id="zip" type="file" accept=".zip,application/zip"></label><label>再生音源 <select id="source"><option value="voice">UTAU合成音声</option><option value="demo">テスト音</option></select></label><img id="bankIcon" hidden width="64" height="64" style="object-fit:contain" alt="音源アイコン"><span id="bank">音源未選択</span></div><div id="status" role="status" aria-live="polite">音源を選択してください。</div></header><section class="bar"><button class="primary" id="play">▶ 再生</button><label><input type="checkbox" id="ab">調声前で再生</label><button id="stop">停止</button><button id="wav">WAVを書き出す</button><label>出力内容 <select id="exportMode"><option value="mix">歌声＋伴奏</option><option value="voice">歌声のみ</option></select></label><label>BPM <input id="bpm" type="number" min="40" max="300" value="120"></label><button id="ust">UST読込</button><input id="ustfile" type="file" accept=".ust" hidden><label>音源方式 <select id="mode"><option value="auto">自動</option><option value="cv">単独音</option><option value="vcv">連続音</option><option value="cvvc">CVVC</option></select></label><button id="undo">元に戻す</button><button id="save">保存</button><button id="open">開く</button><input id="project" type="file" accept=".json" hidden></section><section id="exportPanel" hidden><strong>WAVファイル</strong><p id="exportStatus" role="status"></p><a id="wavLink" hidden download="uta.wav">WAVをダウンロード</a><audio id="wavPreview" hidden controls style="max-width:100%"></audio><button id="wavShare" hidden>共有・ファイルに保存</button></section><section class="bar"><button id="wideRoll" aria-pressed="false">音符欄を拡大</button><button id="tool-select" class="primary" aria-pressed="true">選択</button><button id="tool-add">音符追加</button><button id="tool-erase">削除</button><button id="tool-pan">スクロール</button><button id="tool-multi">複数選択</button><button id="pitchView" aria-pressed="false">ピッチ表示</button><button id="pitchPen" aria-pressed="false">ピッチを描く</button><small id="pitchHint">音符編集モード</small></section><section class="bar"><button id="rewind">先頭へ</button><span id="position">0 秒</span><label>グリッド<select id="snap"><option value=".5">32分</option><option value="1" selected>16分</option><option value="2">8分</option><option value="4">4分</option></select></label><label>横ズーム<input id="zoomX" type="range" min="4" max="64" value="24"></label><label>縦ズーム<input id="zoomY" type="range" min="14" max="40" value="24"></label><button id="all">全選択</button><button id="copy">コピー</button><button id="paste">再生位置に貼付</button><span id="selectionCount"></span><label>一括歌詞<input id="bulkText" type="text" placeholder="あ い う"></label><button id="bulk">歌詞を適用</button></section><section><div class="bar"><strong>伴奏タイムライン</strong><label>MP3 / WAV <input id="audiofile" type="file" accept=".mp3,.wav,audio/mpeg,audio/wav" multiple></label><button id="extend">小節を追加</button></div><small>伴奏をドラッグして移動。歌声は単旋律のままです。</small><div class="bar"><label>開始拍 <input id="clipstart" type="number" min="0" step="0.25" value="0"></label><label>音量 <input id="clipgain" type="range" min="0" max="100" value="70"></label><button id="clipdel">伴奏を削除</button><span id="clipname">未選択</span></div></section><div id="rulerRoll" style="overflow:hidden"><canvas id="ruler" height="28" style="cursor:pointer"></canvas></div><div style="position:relative"><div id="headAudio" class="head"></div><div id="audioRoll" style="overflow-x:auto;background:white"><canvas id="audioGrid" height="100" style="touch-action:pan-y"></canvas></div></div><div style="position:relative"><div id="headLine" class="head"></div><div class="roll" id="roll"><canvas id="grid" width="1580" height="576"></canvas></div></div><section><div class="bar"><small>上の操作ボタンでモードを切り替えます。</small></div><div class="bar"><label>歌詞 <input id="lyric" type="text" value="あ"></label><label>音程 <input id="pitch" type="number" min="12" max="108" value="60"></label><label>長さ <input id="len" type="number" min="0.01" step="any" value="1">（16分音符単位）</label><button id="del">削除</button></div></section><section><div class="bar"><strong>音符の声質</strong><button id="reset">初期値</button></div><div class="flags" id="flags"></div><p>全音符の声質カーブ（中央が変化なし、横方向に直接描画）</p><select id="curveType"><option value="0">ピッチ</option><option value="1">息遣い</option><option value="2">明るさ</option><option value="3">音量</option><option value="4">GEN</option><option value="5">テンション</option><option value="6">子音</option><option value="7">アタック</option><option value="8">語尾</option></select> <button id="curveReset">カーブ消去</button><div class="bar"><label><input type="checkbox" id="curveErase">部分消去</label><button id="smooth">平滑化</button><button id="nuCopy">調声コピー</button><button id="nuPaste">調声貼付</button><button id="vibrato">ビブラート</button><button id="porta">ピッチ接続</button></div><div id="curveRoll" style="overflow-x:auto"><canvas id="curve" width="640" height="140" style="touch-action:none;border:1px solid #aaa"></canvas></div></section><footer><small>音源は端末内で処理します。日本語音源向け試作版。</small></footer><script src="pako.min.js"></script><script defer src="app.js?v=12"></script></html>
+
+#joinStyle{min-height:44px;font-size:16px}#touchHint{display:none}
+#grid,#roll{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#moreTools summary{padding:12px;background:white;border-bottom:1px solid #ddd;font-size:14px}
+@media(max-width:900px),(pointer:coarse) and (max-height:600px){
+ #tools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:6px 8px}
+ #tools button{font-size:14px;min-height:42px;padding:4px 1px;white-space:nowrap}
+ #tools #wideRoll{display:none}
+ #tools #touchHint{display:block;font-weight:600;font-size:12px}
+ #tools #pitchHint{grid-column:span 2;font-size:12px;line-height:1.35}
+ #selectionCount:empty{display:none}
+ #selectionCount{grid-column:1/-1;font-size:12px}
+ #roll{height:clamp(210px,50svh,530px)}
+ #rulerRoll{border-top:1px solid #ddd}
+}
+#studio[hidden],#studio [hidden]{display:none!important}
+body.handheld{overflow:hidden;background:white}
+body.handheld>footer{display:none}
+#studio{z-index:10}
+#studio #mobileTop button{padding:4px 6px}
+#studio #mobileTop #quickSave{font-weight:600}
+#studio #tools #pitchView,#studio #tools #pitchPen{font-size:13px}
+#studio #tools button{touch-action:manipulation}
+#studio #filesPanel #save{display:none}
+#studio{position:fixed;inset:0;display:flex;flex-direction:column;background:#fff;height:100dvh;height:var(--vh,100dvh);padding:env(safe-area-inset-top) max(5px,env(safe-area-inset-right)) env(safe-area-inset-bottom) max(5px,env(safe-area-inset-left));overflow:hidden;color:#141414}
+#studio>*{flex:none;min-width:0}
+#studio button{font-size:14px;min-height:42px;white-space:nowrap;padding:5px 9px;border-radius:9px}
+#studio :is(button.primary,button[aria-pressed=true]){background:#151515;color:white;border-color:#151515}
+#studio input:not([type=range]),#studio select{font-size:16px;max-width:100%;min-height:40px}
+#mobileTop,#mobileState,#deck,.sheetTitle{display:flex;align-items:center;gap:5px}
+#mobileTop{padding:5px 0}
+#mobileTop #menuBtn,#mobileTop #singerBtn{width:42px;padding:2px;font-size:18px}
+#portrait{display:block;object-fit:cover;margin:auto;border-radius:7px}
+#portrait:not([hidden])+span{display:none}
+#studio #songName{flex:1;width:0;min-width:0;font-weight:600;border:0;padding:0 4px}
+#mobileState{font-size:12px;color:#555;justify-content:space-between;padding:0 5px 4px;font-variant-numeric:tabular-nums}
+#message{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+#studio #mobileEditor{flex:1;min-height:0;display:flex;flex-direction:column}
+#studio #tools{display:flex;gap:4px;flex-wrap:nowrap;overflow-x:auto;padding:4px 0;flex:none;scrollbar-width:none}
+#studio #tools button{flex:1;padding:4px 7px}
+#studio #wideRoll,#studio #touchHint,#studio #pitchHint,#studio #selectionCount{display:none}
+#studio #rulerRoll{flex:none;height:28px;background:#f5f5f5}
+#studio #ruler{touch-action:none}
+#mobileEditor>div:last-child{flex:1;min-height:0;overflow:hidden}
+#studio #roll{height:100%!important;min-height:0;resize:none;overscroll-behavior:contain}
+#deck{padding:5px 0;border-top:1px solid #ddd}
+#deck button{flex:1;min-height:46px;font-size:13px;padding:3px}
+#deck #play{flex:1.35}
+#studio section,#studio header{padding:7px 6px}
+#studio dialog{width:min(100%,600px);max-width:100%;max-height:85dvh;margin:auto auto 0;border:none;border-radius:16px 16px 0 0;padding:0 10px calc(14px + env(safe-area-inset-bottom));overscroll-behavior:contain}
+#studio dialog::backdrop{background:#0005}
+.sheetTitle{position:sticky;top:0;background:white;z-index:4;justify-content:space-between;padding:7px 0;font-weight:700}
+#studio dialog label{max-width:100%;flex-wrap:wrap}
+#studio #inspector,#studio #toneSheet{max-height:36%;overflow:auto;border-top:1px solid #ccc;overscroll-behavior:contain}
+#studio #inspector section{display:flex;flex-direction:column;gap:5px;padding:4px 0}
+#studio #inspector .bar{gap:5px;font-size:13px}
+#studio #inspector .bar:last-child{flex-wrap:nowrap;overflow:auto}
+#studio #inspector input{width:60px;padding:3px}
+#studio #inspector label{white-space:nowrap}
+#studio #inspector.multi .bar:last-child label{display:none}
+#studio #inspector.multi section{flex-direction:row;align-items:center;flex-wrap:wrap}
+#studio #inspector.multi #del{margin-left:auto}
+#studio #toneSheet .flags{grid-template-columns:repeat(2,minmax(0,1fr))}
+#studio #toneSheet .flags label{flex-wrap:wrap}
+#studio #toneSheet label{font-size:13px}
+#studio #toneSheet #curveRoll{min-height:140px}
+@media(max-height:520px){
+ #studio #mobileTop{padding:1px 0}
+ #studio #mobileState{display:none}
+ #studio button,#studio #deck button{min-height:34px}
+ #studio #inspector section{flex-direction:row;overflow:auto;flex-wrap:nowrap}
+ #studio #inspector .bar{flex:none}
+ #studio #deck{padding:1px 0}
+ #studio #tools{padding:1px 0}
+}
+</style><header><h1>UTAえないこともない <small>α 0.14</small></h1><div class="bar"><label class="upload">音源ZIPを選択<input id="zip" type="file" accept=".zip,application/zip"></label><label>再生音源 <select id="source"><option value="voice">UTAU合成音声</option><option value="demo">テスト音</option></select></label><img id="bankIcon" hidden width="64" height="64" style="object-fit:contain" alt="音源アイコン"><span id="bank">音源未選択</span></div><div id="status" role="status" aria-live="polite">音源を選択してください。</div><small id="links"></small></header><section class="bar"><button class="primary" id="play">▶ 再生</button><label><input type="checkbox" id="ab">調声前で再生</label><button id="stop">停止</button><button id="wav">WAVを書き出す</button><label>出力内容 <select id="exportMode"><option value="mix">歌声＋伴奏</option><option value="voice">歌声のみ</option></select></label><label>BPM <input id="bpm" type="number" min="40" max="300" value="120"></label><button id="ust">UST読込</button><input id="ustfile" type="file" accept=".ust" hidden><label>音源方式 <select id="mode"><option value="auto">自動</option><option value="cv">単独音</option><option value="vcv">連続音</option><option value="cvvc">CVVC</option></select></label><button id="undo">元に戻す</button><button id="save">保存</button><button id="open">開く</button><input id="project" type="file" accept=".json" hidden></section><section id="exportPanel" hidden><strong>WAVファイル</strong><p id="exportStatus" role="status"></p><a id="wavLink" hidden download="uta.wav">WAVをダウンロード</a><audio id="wavPreview" hidden controls style="max-width:100%"></audio><button id="wavShare" hidden>共有・ファイルに保存</button></section><section class="bar" id="tools"><button id="wideRoll" aria-pressed="false">音符欄を拡大</button><button id="tool-select" class="primary" aria-pressed="true">選択</button><button id="tool-add">音符追加</button><button id="tool-erase">削除</button><button id="tool-multi">複数選択</button><button id="pitchView" aria-pressed="false">ピッチ表示</button><button id="pitchPen" aria-pressed="false">ピッチを描く</button><small id="touchHint">2本指で移動</small><small id="pitchHint">音符編集モード</small></section><section class="bar"><button id="rewind">先頭へ</button><span id="position">0 秒</span><label>グリッド<select id="snap"><option value=".5">32分</option><option value="1" selected>16分</option><option value="2">8分</option><option value="4">4分</option></select></label><label>横ズーム<input id="zoomX" type="range" min="4" max="64" value="24"></label><label>縦ズーム<input id="zoomY" type="range" min="14" max="40" value="24"></label><button id="all">全選択</button><button id="copy">コピー</button><button id="paste">再生位置に貼付</button><span id="selectionCount"></span><label>一括歌詞<input id="bulkText" type="text" placeholder="あ い う"></label><button id="bulk">歌詞を適用</button></section><section><div class="bar"><strong>伴奏タイムライン</strong><label>MP3 / WAV <input id="audiofile" type="file" accept=".mp3,.wav,audio/mpeg,audio/wav" multiple></label><button id="extend">小節を追加</button></div><small>伴奏をドラッグして移動。歌声は単旋律のままです。</small><div class="bar"><label>開始拍 <input id="clipstart" type="number" min="0" step="0.25" value="0"></label><label>音量 <input id="clipgain" type="range" min="0" max="100" value="70"></label><button id="clipdel">伴奏を削除</button><span id="clipname">未選択</span></div></section><div id="rulerRoll" style="overflow:hidden"><canvas id="ruler" height="28" style="cursor:pointer"></canvas></div><div style="position:relative"><div id="headAudio" class="head"></div><div id="audioRoll" style="overflow-x:auto;background:white"><canvas id="audioGrid" height="100" style="touch-action:pan-y"></canvas></div></div><div style="position:relative"><div id="headLine" class="head"></div><div class="roll" id="roll"><canvas id="grid" width="1580" height="576"></canvas></div></div><section><div class="bar"><label>前の音から <select id="joinStyle" disabled><option value="none" disabled>音符を選択</option><option value="mixed" disabled>設定が混在</option><option value="auto">自動</option><option value="link">つなぐ（連続音）</option><option value="cut">切って発音</option></select></label><small id="joinCount"></small></div><div class="bar"><label>歌詞 <input id="lyric" type="text" value="あ"></label><label>音程 <input id="pitch" type="number" min="12" max="108" value="60"></label><label>長さ <input id="len" type="number" min="0.01" step="any" value="1">（16分音符単位）</label><button id="del">削除</button></div></section><section><div class="bar"><strong>音符の声質</strong><button id="reset">初期値</button></div><div class="flags" id="flags"></div><p>全音符の声質カーブ（中央が変化なし、横方向に直接描画）</p><select id="curveType"><option value="0">ピッチ</option><option value="1">息遣い</option><option value="2">明るさ</option><option value="3">音量</option><option value="4">GEN</option><option value="5">テンション</option><option value="6">子音</option><option value="7">アタック</option><option value="8">語尾</option></select> <button id="curveReset">カーブ消去</button><div class="bar"><label><input type="checkbox" id="curveErase">部分消去</label><button id="smooth">平滑化</button><button id="nuCopy">調声コピー</button><button id="nuPaste">調声貼付</button><button id="vibrato">ビブラート</button><button id="porta">ピッチ接続</button></div><div id="curveRoll" style="overflow-x:auto"><canvas id="curve" width="640" height="140" style="touch-action:none;border:1px solid #aaa"></canvas></div></section><footer><small>音源は端末内で処理します。日本語音源向け試作版。</small></footer><main id="studio" hidden>
+ <div id="mobileTop">
+  <button id="menuBtn" aria-label="音源・ファイル・設定">☰</button>
+  <button id="singerBtn" aria-label="音源を選択"><img id="portrait" width="32" height="32" hidden alt=""><span>声</span></button>
+  <input id="songName" aria-label="曲名" autocomplete="off" maxlength="60" placeholder="無題の曲">
+  <button id="quickSave">保存</button><button id="gridBtn">編集</button><button id="toneBtn" aria-pressed="false">調声</button>
+ </div>
+ <div id="mobileState"><span id="message"></span></div>
+ <div id="mobileEditor"></div>
+ <div id="inspector" hidden></div>
+ <div id="toneSheet" hidden></div>
+ <div id="deck"><button id="redo">やり直す</button><button id="loop" aria-pressed="false">ループ</button></div>
+ <dialog id="filesPanel"><div class="sheetTitle">音源・ファイル <button>閉じる</button></div></dialog>
+ <dialog id="gridPanel"><div class="sheetTitle">編集・伴奏 <button>閉じる</button></div></dialog>
+</main>
+<script src="pako.min.js"></script><script defer src="app.js?v=14"></script></html>
