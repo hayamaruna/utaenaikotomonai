@@ -49,7 +49,9 @@ for(let i=0;i<ns.length;i++){
  let item=cache.get(key);
  if(!item){
   const s=await sample(n),full=Math.max(0,Math.min(s.samples.length-1,Math.round(s.pre*ms)));
-  const pre=Math.min(full,room,n.lead==null?Infinity:Math.round(n.lead*unit));
+  // The first vowel in "a あ" already belongs to the previous note.
+  // Render the lead for the engine, but start playback at the second vowel.
+  const pre=n.repeatV&&joined?0:Math.min(full,room,n.lead==null?Infinity:Math.round(n.lead*unit));
   // Keep the recorded consonant at the project start. Crop excess lead only on connected notes.
   const lead=joined?full:pre, length=Math.max(2,end-beat+lead);
   const curves=packed(n,lead,length);
@@ -69,7 +71,7 @@ for(let i=0;i<ns.length;i++){
  }
  const {y,pre,skip,over}=item,start=beat-pre;
  const span=joined?Math.max(0,Math.min(pre,over-skip)):0;
- const width=Math.min(span,Math.round(4*ms));
+ let width=Math.min(span,Math.round(4*ms));
  let cut=0,best=Infinity;
  // Compare waveform error at fixed timestamps. Never move the consonant or vowel anchor.
  for(let a=0;width&&a+width<=span;a+=12){
@@ -80,16 +82,31 @@ for(let i=0;i<ns.length;i++){
   }
   if(err/power<best){best=err/power;cut=a}
  }
- const edge=Math.min(66,Math.floor((end-start)/3));
+ // A long blend of opposite phases produces an audible dip. In that
+ // case switch near a low-energy point within the chosen window.
+ if(width>48&&best>.85){
+  const short=32;
+  let low=Infinity,at=cut;
+  for(let a=cut;a+short<=cut+width;a+=2){
+   let cost=0;
+   for(let j=a;j<a+short;j+=4){
+    const x=out[start+j],z=y[skip+j];
+    cost+=x*x+z*z+(x-z)**2;
+   }
+   if(cost<low){low=cost;at=a}
+  }
+  cut=at;width=short;
+ }
+ const edge=Math.min(n.repeatV?Math.round(5*ms):66,Math.floor((end-start)/3));
  if(joined&&!width){
   const gap=Math.min(Math.max(0,-over),Math.max(0,Math.floor(prev.len*unit)-pre));
   const stop=start-gap;
   out.fill(0,stop,start);
-  const fade=Math.min(edge,stop-Math.round(prev.start*unit));
-  for(let j=1;j<=fade;j++)out[stop-j]*=(j-1)/fade;
+  const fade=Math.min(n.repeatV?Math.round(9*ms):edge,Math.floor((stop-Math.round(prev.start*unit))/3));
+  for(let j=1;j<=fade;j++)out[stop-j]*=Math.sin(Math.PI*.5*(j-1)/fade);
  }
  for(let j=cut;j<end-start;j++){
-  const w=width?(j>=cut+width?1:.5-.5*Math.cos(Math.PI*(j-cut+1)/width)):Math.min(1,j/Math.max(1,edge));
+  const w=width?(j>=cut+width?1:.5-.5*Math.cos(Math.PI*(j-cut+1)/width)):j>=edge?1:Math.sin(Math.PI*.5*j/edge);
   out[start+j]=(1-w)*out[start+j]+w*y[skip+j];
  }
  lastEnd=end;status(`合成 ${i+1}/${ns.length}`);
@@ -113,7 +130,12 @@ $('ust').onclick=()=>$('ustfile').click();$('ustfile').onchange=async()=>{try{le
 const vowels=['あかがさざただなはばぱまゃやらわぁ','いきぎしじちぢにひびぴみりぃ','うくぐすずつづぬふぶぷむゅゆるぅ','えけげせぜてでねへべぺめれぇ','おこごそぞとどのほぼぽもょよろをぉ'];function vowel(s){let k=s.normalize('NFKC').replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-96)).slice(-1);let i=vowels.findIndex(v=>v.includes(k));return i<0?(k==='ん'?'n':'-'):'aiueo'[i]}
 function consonants(s){s=s.replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-96));let groups=[['かきくけこ','k'],['がぎぐげご','g'],['さすせそ','s'],['し','sh'],['ざずぜぞ','z'],['じぢ','j'],['たてと','t'],['ち','ch'],['つ','ts'],['だでど','d'],['なにぬねの','n'],['はひへほ','h'],['ふ','f'],['ばびぶべぼ','b'],['ぱぴぷぺぽ','p'],['まみむめも','m'],['やゆよ','y'],['らりるれろ','r'],['わを','w']];let c=groups.find(g=>g[0].includes(s[0]))?.[1];return c?[...(s.length>1&&/[ゃゅょ]/.test(s[1])?[c+'y']:[]),c]:[]}
 function mapped(a,p){let m=prefixMap.get(p);return m&&bank.has(m[0]+a+m[1])?m[0]+a+m[1]:bank.has(a)?a:null}
-function phonemes(ns){ns.sort((a,b)=>a.start-b.start);if(demo)return ns;let mode=$('mode').value,out=[];for(let i=0;i<ns.length;i++){let n=ns[i],prev=ns[i-1],next=ns[i+1],v=prev&&Math.abs(prev.start+prev.len-n.start)<1e-6?vowel(prev.lyric):'-',raw=n.lyric,vcv=[v+' '+raw,'- '+raw],cv=[raw,'- '+raw],choices=mode==='cv'?cv:mode==='cvvc'?cv:[vcv[0],...cv,vcv[1]];let alias=choices.map(a=>mapped(a,n.pitch)).find(Boolean)||raw;let vc=next&&Math.abs(n.start+n.len-next.start)<1e-6&&vowel(raw)!=='-'&&consonants(next.lyric).map(c=>vowel(raw)+' '+c).map(a=>mapped(a,n.pitch)).find(Boolean);let nextVCV=next&&mapped(vowel(raw)+' '+next.lyric,next.pitch);const part={...n,lyric:alias,vcv:v!=='-'&&alias===mapped(vcv[0],n.pitch)};
+// Recognize both kana and directly entered VCV aliases.
+function repeatedVowel(left,right){
+ const kana=right.normalize('NFKC').trim().replace(/^[-aiueon]\s+/i,'');
+ return /^[あいうえおアイウエオ]$/.test(kana)&&left===vowel(kana);
+}
+function phonemes(ns){ns.sort((a,b)=>a.start-b.start);if(demo)return ns;let mode=$('mode').value,out=[];for(let i=0;i<ns.length;i++){let n=ns[i],prev=ns[i-1],next=ns[i+1],v=prev&&Math.abs(prev.start+prev.len-n.start)<1e-6?vowel(prev.lyric):'-',raw=n.lyric,vcv=[v+' '+raw,'- '+raw],cv=[raw,'- '+raw],choices=mode==='cv'?cv:mode==='cvvc'?cv:[vcv[0],...cv,vcv[1]];let alias=choices.map(a=>mapped(a,n.pitch)).find(Boolean)||raw;let vc=next&&Math.abs(n.start+n.len-next.start)<1e-6&&vowel(raw)!=='-'&&consonants(next.lyric).map(c=>vowel(raw)+' '+c).map(a=>mapped(a,n.pitch)).find(Boolean);let nextVCV=next&&mapped(vowel(raw)+' '+next.lyric,next.pitch);const part={...n,lyric:alias,repeatV:repeatedVowel(v,raw),vcv:v!=='-'&&alias===mapped(vcv[0],n.pitch)};
 if(vc&&(mode==='cvvc'||mode==='auto'&&!nextVCV)){
  const cvAlias=mapped(next.lyric,next.pitch)||mapped('- '+next.lyric,next.pitch);
  const settings=bank.get(cvAlias)?.nums, scale=unitsPerSecond()/1000;
@@ -135,7 +157,7 @@ out.push(part)
 }return out}
 const ac=$('audioGrid'), ag=ac.getContext('2d');
 function unitsPerSecond(){return Math.max(40,Math.min(300,+$('bpm').value||120))/15}
-function drawAudio(){if(ac.width!==canvas.width)ac.width=canvas.width;ag.clearRect(0,0,ac.width,100);ag.fillStyle='#f5f5f5';ag.fillRect(0,0,ac.width,100);for(let i=0;i<limit;i+=4){let x=L+i*W;ag.strokeStyle='#d1d1d1';ag.beginPath();ag.moveTo(x,0);ag.lineTo(x,100);ag.stroke();ag.fillStyle='#5e5e5e';ag.fillText(i/4+1,x+3,12)}clips.forEach((b,i)=>{let x=L+b.start*W,w=b.buffer.duration*unitsPerSecond()*W;ag.fillStyle=i===clipSelected?'#575757':'#c2c2c2';ag.fillRect(x,20,w,76);ag.save();ag.beginPath();ag.rect(x,20,w,76);ag.clip();ag.fillStyle=i===clipSelected?'white':'#323232';ag.fillText(b.name,x+4,34);let src=b.buffer.getChannelData(0);ag.strokeStyle=ag.fillStyle;ag.beginPath();for(let j=0;j<Math.min(w,ac.width-x);j+=2){let k=Math.floor(j/w*src.length),v=0;for(let z=0;z<32&&k+z<src.length;z++)v=Math.max(v,Math.abs(src[k+z]));ag.moveTo(x+j,65-v*25);ag.lineTo(x+j,65+v*25)}ag.stroke();ag.restore()})}
+function drawAudio(){document.body.classList.toggle('noClips',!clips.length);if(ac.width!==canvas.width)ac.width=canvas.width;ag.clearRect(0,0,ac.width,100);ag.fillStyle='#f5f5f5';ag.fillRect(0,0,ac.width,100);for(let i=0;i<limit;i+=4){let x=L+i*W;ag.strokeStyle='#d1d1d1';ag.beginPath();ag.moveTo(x,0);ag.lineTo(x,100);ag.stroke();ag.fillStyle='#5e5e5e';ag.fillText(i/4+1,x+3,12)}clips.forEach((b,i)=>{let x=L+b.start*W,w=b.buffer.duration*unitsPerSecond()*W;ag.fillStyle=i===clipSelected?'#575757':'#c2c2c2';ag.fillRect(x,20,w,76);ag.save();ag.beginPath();ag.rect(x,20,w,76);ag.clip();ag.fillStyle=i===clipSelected?'white':'#323232';ag.fillText(b.name,x+4,34);let src=b.buffer.getChannelData(0);ag.strokeStyle=ag.fillStyle;ag.beginPath();for(let j=0;j<Math.min(w,ac.width-x);j+=2){let k=Math.floor(j/w*src.length),v=0;for(let z=0;z<32&&k+z<src.length;z++)v=Math.max(v,Math.abs(src[k+z]));ag.moveTo(x+j,65-v*25);ag.lineTo(x+j,65+v*25)}ag.stroke();ag.restore()})}
 function grow(end){if(end>4096)throw Error('256小節まで対応');if(end>limit){limit=Math.ceil(end/16)*16;W=Math.min(W,Math.floor(16000/limit));canvas.width=L+limit*W;draw();drawCurve()}drawAudio()}
 function chooseClip(i){clipSelected=i;let b=clips[i];$('clipname').textContent=b?.name||'未選択';$('clipstart').value=b?b.start/4:0;$('clipgain').value=b?b.gain*100:70;drawAudio()}
 $('audiofile').onchange=async e=>{for(const f of e.target.files){try{status('伴奏を読み込み中: '+f.name);if(f.size>100*1024*1024)throw Error('100MBまで');let b=await audio().decodeAudioData(await f.arrayBuffer());let start=clips.length?Math.ceil(Math.max(...clips.map(c=>c.start+c.buffer.duration*unitsPerSecond()))):0;grow(start+b.duration*unitsPerSecond());clips.push({name:f.name,buffer:b,start,gain:.7});chooseClip(clips.length-1);status('伴奏読み込み完了')}catch(err){status('伴奏読み込み失敗: '+err.message)}}e.target.value=''};
@@ -174,3 +196,25 @@ $('nuPaste').onclick=()=>{if(!nuance.length||!targets().length)return status('�
 $('vibrato').onclick=()=>{ $('curveType').value=0;curveAction((n,a)=>{for(let i=0;i<65;i++){let t=i/64*n.len/unitsPerSecond();if(i>=32)a[i]=Math.max(-1,Math.min(1,a[i]+.08*Math.sin(t*2*Math.PI*5.5)*(i-32)/32))}})};
 $('porta').onclick=()=>{$('curveType').value=0;curveAction((n,a)=>{let prev=notes.find(p=>Math.abs(p.start+p.len-n.start)<1e-6);if(prev)for(let i=0;i<17;i++)a[i]=Math.max(-1,Math.min(1,(prev.pitch-n.pitch)/6*(1-i/16)))})};
 $('curveErase').onchange=()=>{};
+
+function fitEditor(){
+ if(!document.body.classList.contains('expanded'))return;
+ document.body.style.setProperty('--above',($('roll').getBoundingClientRect().top+window.scrollY+2)+'px');
+}
+function expandEditor(active){
+ const r=$('roll'),mid=r.scrollTop+r.clientHeight/2;
+ document.body.classList.toggle('expanded',active);
+ $('wideRoll').textContent=active?'元の表示に戻す':'音符欄を拡大';
+ $('wideRoll').setAttribute('aria-pressed',String(active));
+ fitEditor();
+ r.scrollTop=mid-r.clientHeight/2;
+ $('audioRoll').scrollLeft=r.scrollLeft;
+ window.scrollTo(0,active?0:Math.max(0,$('tool-select').parentElement.offsetTop-60));
+}
+$('wideRoll').onclick=()=>expandEditor(!document.body.classList.contains('expanded'));
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.body.classList.contains('expanded'))expandEditor(false)});
+window.addEventListener('resize',fitEditor);
+if(window.ResizeObserver){
+ const toolbarObserver=new ResizeObserver(fitEditor);
+ for(const id of ['play','tool-select','snap'])toolbarObserver.observe($(id).parentElement);
+}
