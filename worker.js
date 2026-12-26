@@ -1,0 +1,3 @@
+const env={fmax:Math.max,fmin:Math.min,exp2:x=>2**x,fabs:Math.abs,...Object.fromEntries(['sqrt','log','round','pow','exp','ceil','cos','tan','tanh'].map(k=>[k,Math[k]]))};
+const engine=fetch("nagi.wasm").then(r=>r.arrayBuffer()).then(b=>WebAssembly.instantiate(b,{env}));
+self.onmessage=async({data:d})=>{try{const {instance:{exports:e}}=await engine;let p=e.input(d.samples.length);new Float32Array(e.memory.buffer,p,d.samples.length).set(d.samples);let cp=e.curves(65);new Float32Array(e.memory.buffer,cp,195).set(d.curves||new Float32Array(195));let q=e.render(d.length,d.fixed,d.pitch,...d.flags,100,1,0);let out=new Float32Array(e.memory.buffer,q,d.length).slice();self.postMessage({id:d.id,out},[out.buffer]);}catch(e){self.postMessage({id:d.id,error:String(e)})}};
