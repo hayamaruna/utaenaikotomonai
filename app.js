@@ -39,7 +39,62 @@ $('zip').addEventListener('click',()=>{$('zip').value=''});$('zip').onchange=asy
 let bankLabel='音源未選択';
 $('source').onchange=()=>{if(busy){$('source').value=demo?'demo':'voice';return}stop();demo=$('source').value==='demo';bankId++;cache.clear();$('bank').textContent=demo?'テスト音（合成母音風）':bankLabel;$('bankIcon').hidden=demo||!iconURL;status(demo?'テスト音を選択しました。':'UTAU合成音声を選択しました。'+(bank.size?'':' 音源ZIPを選択してください。'))};
 async function sample(n){if(demo){let a=new Float32Array(R/2);for(let i=0;i<a.length;i++){let t=i/R;a[i]=(.24*Math.sin(2*Math.PI*220*t)+.12*Math.sin(2*Math.PI*440*t)+.08*Math.sin(2*Math.PI*660*t))*Math.min(1,i/500,(a.length-i)/500)}return {samples:a,fixed:30,pre:0,over:0}}let o=bank.get(n.lyric);if(!o)throw Error('音源に「'+n.lyric+'」がありません');let a=decoded.get(o.wav);if(!a){let b=await audio().decodeAudioData((await extract(files.get(o.wav))).buffer),len=Math.round(b.duration*R);a=new Float32Array(len);for(let ch=0;ch<b.numberOfChannels;ch++){let src=b.getChannelData(ch);for(let i=0;i<len;i++){let t=i*b.sampleRate/R,j=Math.min(src.length-1,Math.floor(t));a[i]+=(src[j]+(src[Math.min(j+1,src.length-1)]-src[j])*(t-j))/b.numberOfChannels}}if(decoded.size>=4)decoded.delete(decoded.keys().next().value);decoded.set(o.wav,a)}let [offset,fixed,cut,pre,over]=o.nums,start=Math.max(0,Math.round(offset*44.1)),end=Math.min(a.length,Math.round(cut<0?start-cut*44.1:a.length-cut*44.1));if(end-start<2||end-start>R*20)throw Error('原音設定範囲が不正、または20秒超');return {samples:a.slice(start,end),fixed,pre,over}}
-async function mix(token,voiceOnly=false){const mixClips=voiceOnly?[]:clips.slice();if(notes.length&&!demo&&!bank.size)throw Error('音源を選択してください');if(!notes.length&&!mixClips.length)throw Error('音符または伴奏を入力してください');let unit=R*60/Math.max(40,Math.min(300,+$('bpm').value||120))/4,ns=phonemes(structuredClone(mono(notes)).map(n=>{if($('ab').checked){n.flags=zeros();n.curves=null}return n})),out=new Float32Array(Math.ceil(Math.max(0,...ns.map(n=>n.start+n.len),...mixClips.map(c=>c.start+c.buffer.duration*R/unit))*unit)+1);let previousEnd=0;for(let i=0;i<ns.length;i++){if(token!==generation)throw Error('中止');let n=ns[i],availablePre=i?Math.max(0,Math.min(n.len/2,n.start-ns[i-1].start)*unit):Math.max(0,n.start*unit),key=JSON.stringify([bankId,unit,availablePre,n.lyric,n.pitch,n.len,n.flags,n.curves]),item=cache.get(key);if(!item){let s=await sample(n),pre=Math.max(0,Math.min(unit*n.len/2,availablePre,s.pre*44.1)),length=Math.max(2,Math.round(n.len*unit+pre));let y=await render({samples:s.samples,fixed:s.fixed,pitch:n.pitch,length,flags:n.flags,curves:packed(n,pre,length)});item={y,pre,over:s.over};if(cache.size>=48)cache.delete(cache.keys().next().value);cache.set(key,item)}let start=Math.round(n.start*unit-item.pre),end=start+item.y.length,overlap=Math.max(0,Math.min(previousEnd,end)-Math.max(0,start));for(let j=0;j<item.y.length;j++){let k=start+j;if(k<0||k>=out.length)continue;let tail=Math.min(1,(item.y.length-j)/44);if(j<overlap){let fadeLength=Math.max(1,Math.min(overlap,Math.max(0,item.over)*44.1||overlap));let w=Math.min(1,(j+1)/fadeLength);out[k]=out[k]*(1-w)+item.y[j]*w*tail}else{let fade=overlap?1:Math.min(1,(j+1)/44);out[k]=item.y[j]*fade*tail}}previousEnd=Math.max(previousEnd,end);status(`合成 ${i+1}/${ns.length}`)}for(const clip of mixClips){let b=clip.buffer,base=Math.round(clip.start*unit);for(let ch=0;ch<b.numberOfChannels;ch++){let src=b.getChannelData(ch);for(let j=0;j<Math.ceil(b.duration*R)&&base+j<out.length;j++){let t=j*b.sampleRate/R,k=Math.floor(t);out[base+j]+=(src[k]||0)*clip.gain/b.numberOfChannels}}}return out}
+async function mix(token,voiceOnly=false){const mixClips=voiceOnly?[]:clips.slice();if(notes.length&&!demo&&!bank.size)throw Error('音源を選択してください');if(!notes.length&&!mixClips.length)throw Error('音符または伴奏を入力してください');let unit=R*60/Math.max(40,Math.min(300,+$('bpm').value||120))/4,ns=phonemes(structuredClone(mono(notes)).map(n=>{if($('ab').checked){n.flags=zeros();n.curves=null}return n})),out=new Float32Array(Math.ceil(Math.max(0,...ns.map(n=>n.start+n.len),...mixClips.map(c=>c.start+c.buffer.duration*R/unit))*unit)+1);let lastEnd=0;
+for(let i=0;i<ns.length;i++){
+ if(token!==generation)throw Error('中止');
+ const n=ns[i],prev=ns[i-1],beat=Math.round(n.start*unit),end=Math.round((n.start+n.len)*unit);
+ const joined=prev&&beat===lastEnd,ms=R/1000;
+ const room=joined?Math.floor(prev.len*unit*.65):Math.max(0,beat-lastEnd);
+ const key=JSON.stringify([bankId,unit,n,room,end-beat,joined?prev.pitch:null,joined?prev.curves:null]);
+ let item=cache.get(key);
+ if(!item){
+  const s=await sample(n),full=Math.max(0,Math.min(s.samples.length-1,Math.round(s.pre*ms)));
+  const pre=Math.min(full,room,n.lead==null?Infinity:Math.round(n.lead*unit));
+  // Keep the recorded consonant at the project start. Crop excess lead only on connected notes.
+  const lead=joined?full:pre, length=Math.max(2,end-beat+lead);
+  const curves=packed(n,lead,length);
+  if(joined&&n.vcv&&lead){
+   const prior=cleanCurves(prev.curves)[0];
+   for(let k=0;k<65;k++){
+    const dt=lead-k*length/64;
+    if(dt<=0)break;
+    const j=Math.max(0,Math.round(64*(1-dt/(unit*prev.len))));
+    curves[k]=(prev.pitch-n.pitch)*100+prior[j]*600;
+   }
+  }
+  const y=await render({samples:s.samples,fixed:Math.max(s.fixed,full/ms),pitch:n.pitch,length,flags:n.flags,curves});
+  item={y,pre,skip:lead-pre,over:Math.round(s.over*ms)};
+  if(cache.size>=48)cache.delete(cache.keys().next().value);
+  cache.set(key,item);
+ }
+ const {y,pre,skip,over}=item,start=beat-pre;
+ const span=joined?Math.max(0,Math.min(pre,over-skip)):0;
+ const width=Math.min(span,Math.round(4*ms));
+ let cut=0,best=Infinity;
+ // Compare waveform error at fixed timestamps. Never move the consonant or vowel anchor.
+ for(let a=0;width&&a+width<=span;a+=12){
+  let err=0,power=1e-9;
+  for(let b=a;b<a+width;b+=3){
+   const x=out[start+b],z=y[skip+b];
+   err+=(x-z)**2;power+=x*x+z*z;
+  }
+  if(err/power<best){best=err/power;cut=a}
+ }
+ const edge=Math.min(66,Math.floor((end-start)/3));
+ if(joined&&!width){
+  const gap=Math.min(Math.max(0,-over),Math.max(0,Math.floor(prev.len*unit)-pre));
+  const stop=start-gap;
+  out.fill(0,stop,start);
+  const fade=Math.min(edge,stop-Math.round(prev.start*unit));
+  for(let j=1;j<=fade;j++)out[stop-j]*=(j-1)/fade;
+ }
+ for(let j=cut;j<end-start;j++){
+  const w=width?(j>=cut+width?1:.5-.5*Math.cos(Math.PI*(j-cut+1)/width)):Math.min(1,j/Math.max(1,edge));
+  out[start+j]=(1-w)*out[start+j]+w*y[skip+j];
+ }
+ lastEnd=end;status(`合成 ${i+1}/${ns.length}`);
+}
+for(const clip of mixClips){let b=clip.buffer,base=Math.round(clip.start*unit);for(let ch=0;ch<b.numberOfChannels;ch++){let src=b.getChannelData(ch);for(let j=0;j<Math.ceil(b.duration*R)&&base+j<out.length;j++){let t=j*b.sampleRate/R,k=Math.floor(t);out[base+j]+=(src[k]||0)*clip.gain/b.numberOfChannels}}}return out}
 function stop(){if(clock){head=currentHead();clock=null}generation++;if(playing){try{playing.stop()}catch{}playing=null}status('停止')}$('stop').onclick=stop;
 function download(blob,name){let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}
 function encodeWav(y){let b=new ArrayBuffer(44+y.length*2),v=new DataView(b);for(let [p,s] of [[0,'RIFF'],[8,'WAVEfmt '],[36,'data']])for(let i=0;i<s.length;i++)v.setUint8(p+i,s.charCodeAt(i));for(let [p,n] of [[4,b.byteLength-8],[16,16],[24,R],[28,R*2],[40,y.length*2]])v.setUint32(p,n,true);for(let [p,n] of [[20,1],[22,1],[32,2],[34,16]])v.setUint16(p,n,true);for(let i=0;i<y.length;i++)v.setInt16(44+i*2,Math.round(Math.max(-1,Math.min(1,y[i]))*32767),true);return new Blob([b],{type:'audio/wav'})}
@@ -58,7 +113,26 @@ $('ust').onclick=()=>$('ustfile').click();$('ustfile').onchange=async()=>{try{le
 const vowels=['あかがさざただなはばぱまゃやらわぁ','いきぎしじちぢにひびぴみりぃ','うくぐすずつづぬふぶぷむゅゆるぅ','えけげせぜてでねへべぺめれぇ','おこごそぞとどのほぼぽもょよろをぉ'];function vowel(s){let k=s.normalize('NFKC').replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-96)).slice(-1);let i=vowels.findIndex(v=>v.includes(k));return i<0?(k==='ん'?'n':'-'):'aiueo'[i]}
 function consonants(s){s=s.replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-96));let groups=[['かきくけこ','k'],['がぎぐげご','g'],['さすせそ','s'],['し','sh'],['ざずぜぞ','z'],['じぢ','j'],['たてと','t'],['ち','ch'],['つ','ts'],['だでど','d'],['なにぬねの','n'],['はひへほ','h'],['ふ','f'],['ばびぶべぼ','b'],['ぱぴぷぺぽ','p'],['まみむめも','m'],['やゆよ','y'],['らりるれろ','r'],['わを','w']];let c=groups.find(g=>g[0].includes(s[0]))?.[1];return c?[...(s.length>1&&/[ゃゅょ]/.test(s[1])?[c+'y']:[]),c]:[]}
 function mapped(a,p){let m=prefixMap.get(p);return m&&bank.has(m[0]+a+m[1])?m[0]+a+m[1]:bank.has(a)?a:null}
-function phonemes(ns){if(demo)return ns;ns.sort((a,b)=>a.start-b.start);let mode=$('mode').value,out=[];for(let i=0;i<ns.length;i++){let n=ns[i],prev=ns[i-1],next=ns[i+1],v=prev&&Math.abs(prev.start+prev.len-n.start)<1e-6?vowel(prev.lyric):'-',raw=n.lyric,vcv=[v+' '+raw,'- '+raw],cv=[raw,'- '+raw],choices=mode==='cv'?cv:mode==='cvvc'?cv:[vcv[0],...cv,vcv[1]];let alias=choices.map(a=>mapped(a,n.pitch)).find(Boolean)||raw;let vc=next&&Math.abs(n.start+n.len-next.start)<1e-6&&vowel(raw)!=='-'&&consonants(next.lyric).map(c=>vowel(raw)+' '+c).map(a=>mapped(a,n.pitch)).find(Boolean);let nextVCV=next&&mapped(vowel(raw)+' '+next.lyric,next.pitch);if(vc&&n.len>=.5&&(mode==='cvvc'||mode==='auto'&&!nextVCV)){let tail=Math.min(n.len*.35,Math.max(.125,(bank.get(vc)?.nums[3]||60)*unitsPerSecond()/1000));out.push({...n,lyric:alias,len:n.len-tail},{...n,lyric:vc,start:n.start+n.len-tail,len:tail,curves:null})}else out.push({...n,lyric:alias})}return out}
+function phonemes(ns){ns.sort((a,b)=>a.start-b.start);if(demo)return ns;let mode=$('mode').value,out=[];for(let i=0;i<ns.length;i++){let n=ns[i],prev=ns[i-1],next=ns[i+1],v=prev&&Math.abs(prev.start+prev.len-n.start)<1e-6?vowel(prev.lyric):'-',raw=n.lyric,vcv=[v+' '+raw,'- '+raw],cv=[raw,'- '+raw],choices=mode==='cv'?cv:mode==='cvvc'?cv:[vcv[0],...cv,vcv[1]];let alias=choices.map(a=>mapped(a,n.pitch)).find(Boolean)||raw;let vc=next&&Math.abs(n.start+n.len-next.start)<1e-6&&vowel(raw)!=='-'&&consonants(next.lyric).map(c=>vowel(raw)+' '+c).map(a=>mapped(a,n.pitch)).find(Boolean);let nextVCV=next&&mapped(vowel(raw)+' '+next.lyric,next.pitch);const part={...n,lyric:alias,vcv:v!=='-'&&alias===mapped(vcv[0],n.pitch)};
+if(vc&&(mode==='cvvc'||mode==='auto'&&!nextVCV)){
+ const cvAlias=mapped(next.lyric,next.pitch)||mapped('- '+next.lyric,next.pitch);
+ const settings=bank.get(cvAlias)?.nums, scale=unitsPerSecond()/1000;
+ const lead=Math.min(32,Math.max(0,(settings?.[3]||0)-Math.max(0,settings?.[4]||0)))*scale;
+ const tail=Math.min(n.len*.35,lead+Math.max(16,Math.min(55,(bank.get(vc).nums[3]||60)*.45))*scale);
+ if(cvAlias&&tail-lead>=12*scale){
+  const split=1-tail/n.len, curves=cleanCurves(n.curves);
+  const slice=(a,b)=>curves.map(row=>row.map((_,i)=>{
+   const x=Math.min(64,64*a+(b-a)*i),j=Math.floor(x);
+   return row[j]+(row[Math.min(64,j+1)]-row[j])*(x-j);
+  }));
+  out.push({...part,len:n.len-tail,curves:slice(0,split)},
+    {...n,lead:null,lyric:vc,start:n.start+n.len-tail,len:tail,curves:slice(split,1)});
+  next.lead=lead;
+  continue;
+ }
+}
+out.push(part)
+}return out}
 const ac=$('audioGrid'), ag=ac.getContext('2d');
 function unitsPerSecond(){return Math.max(40,Math.min(300,+$('bpm').value||120))/15}
 function drawAudio(){if(ac.width!==canvas.width)ac.width=canvas.width;ag.clearRect(0,0,ac.width,100);ag.fillStyle='#f5f5f5';ag.fillRect(0,0,ac.width,100);for(let i=0;i<limit;i+=4){let x=L+i*W;ag.strokeStyle='#d1d1d1';ag.beginPath();ag.moveTo(x,0);ag.lineTo(x,100);ag.stroke();ag.fillStyle='#5e5e5e';ag.fillText(i/4+1,x+3,12)}clips.forEach((b,i)=>{let x=L+b.start*W,w=b.buffer.duration*unitsPerSecond()*W;ag.fillStyle=i===clipSelected?'#575757':'#c2c2c2';ag.fillRect(x,20,w,76);ag.save();ag.beginPath();ag.rect(x,20,w,76);ag.clip();ag.fillStyle=i===clipSelected?'white':'#323232';ag.fillText(b.name,x+4,34);let src=b.buffer.getChannelData(0);ag.strokeStyle=ag.fillStyle;ag.beginPath();for(let j=0;j<Math.min(w,ac.width-x);j+=2){let k=Math.floor(j/w*src.length),v=0;for(let z=0;z<32&&k+z<src.length;z++)v=Math.max(v,Math.abs(src[k+z]));ag.moveTo(x+j,65-v*25);ag.lineTo(x+j,65+v*25)}ag.stroke();ag.restore()})}
